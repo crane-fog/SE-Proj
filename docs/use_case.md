@@ -56,24 +56,24 @@
 
 #### 3.1 系统总览（UC-01 ~ UC-20）
 
-[uc_overview.md](./use_case_assets/uc_overview.md)
+[uc_overview.mmd](./use_case_assets/uc_overview.mmd)
 
 ![系统总览用例图](./use_case_assets/uc_overview.png)
 
 #### 3.2 模块一：基础设施、权限控制与监控告警（UC-01 ~ UC-10）
 
-[uc_mod1_infra_monitoring.md](./use_case_assets/uc_mod1_infra_monitoring.md)
+[uc_mod1_infra_monitoring.mmd](./use_case_assets/uc_mod1_infra_monitoring.mmd)
 
 ![模块一：基础设施、权限控制与监控告警用例图](./use_case_assets/uc_mod1_infra_monitoring.png)
 
 #### 3.3 模块二：智能诊断、安全审查与人机协同（UC-11 ~ UC-16）
 
-[uc_mod2_diagnosis_security.md](./use_case_assets/uc_mod2_diagnosis_security.md)
+[uc_mod2_diagnosis_security.mmd](./use_case_assets/uc_mod2_diagnosis_security.mmd)
 
 ![模块二：智能诊断、安全审查与人机协同用例图](./use_case_assets/uc_mod2_diagnosis_security.png)
 
-#### 3.4 模块三：自适应长期记忆与非功能需求约束（UC-17 ~ UC-20）
+#### 3.4 模块三：自适应长期记忆（UC-17 ~ UC-18）
 
-[uc_mod3_memory_nfr.md](./use_case_assets/uc_mod3_memory_nfr.md)
+[uc_mod3_memory.mmd](./use_case_assets/uc_mod3_memory.mmd)
 
-![模块三：自适应长期记忆与非功能需求约束用例图](./use_case_assets/uc_mod3_memory_nfr.png)
+![模块三：自适应长期记忆用例图](./use_case_assets/uc_mod3_memory.png)

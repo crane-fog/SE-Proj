@@ -1,0 +1,63 @@
+usecase-beta
+    direction LR
+
+    %% ==================== 主参与者 ====================
+    actor Admin("Admin（管理员）")
+    actor Operator("Operator（运维员）")
+
+    %% ==================== 系统边界 ====================
+    systemBoundary Mod2("智能诊断、安全审查与人机协同子系统")
+        UC11("UC-11 大模型接口与安全策略配置")
+        UC12("UC-12 故障触发自主只读根因诊断")
+        UC13("UC-13 双层命令安全审查关卡")
+        UC14("UC-14 诊断日志与上下文密钥脱敏")
+        UC15("UC-15 修复计划人机协同审批与执行验证")
+        UC16("UC-16 修复方案驳回与交互式排障对话")
+        UC07Ref("UC-07 周期性自动状态漂移探测") <<ref>>
+        UC18Ref("UC-18 长期记忆检索、版本更新与维护") <<ref>>
+    end
+
+    %% ==================== 次参与者 / 外部系统 ====================
+    actor LLMAPI("外部大模型接口（LLM API）") <<external>>
+    actor SSHNode("受管 Linux 节点（SSH）") <<external>>
+
+    %% ==================== 角色泛化继承 ====================
+    Admin --|> Operator
+
+    %% ==================== 主参与者关联 ====================
+    Admin -- UC11
+    Admin -- UC15
+    Operator -- UC16
+
+    %% ==================== 用例间关系（严格 UML include / extend） ====================
+    UC12 ..> : extend UC07Ref
+    UC12 ..> : include UC18Ref
+    UC12 ..> : include UC13
+    UC12 ..> : include UC14
+
+    UC15 ..> : include UC07Ref
+    UC15 ..> : include UC13
+
+    UC16 ..> : extend UC15
+    UC16 ..> : include UC13
+    UC16 ..> : include UC14
+
+    %% ==================== 次参与者关联 ====================
+    UC11 -- LLMAPI
+    UC12 -- LLMAPI
+    UC12 -- SSHNode
+    UC13 -- LLMAPI
+    UC15 -- SSHNode
+    UC16 -- LLMAPI
+    UC16 -- SSHNode
+
+    %% ==================== 非功能与扩展点注记 ====================
+    note for UC12 "扩展点：UC-07 检测到新漂移事件；«NFR / US-19» 诊断 ≤ 120s"
+    note for UC13 "«NFR / US-20» 破坏性命令静态拦截 100%，异常时 Fail-Closed"
+
+    %% ==================== 样式定义 ====================
+    classDef usecase fill:#F1F8E9,stroke:#2E7D32,stroke-width:1.5px,color:#1B5E20
+    classDef refUsecase fill:#ECEFF1,stroke:#546E7A,stroke-width:1.5px,stroke-dasharray:4 2,color:#37474F
+
+    class UC11,UC12,UC13,UC14,UC15,UC16 usecase
+    class UC07Ref,UC18Ref refUsecase

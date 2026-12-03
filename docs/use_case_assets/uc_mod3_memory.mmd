@@ -1,0 +1,42 @@
+usecase-beta
+    direction LR
+
+    %% ==================== 主参与者 ====================
+    actor Operator("Operator（运维员）")
+    actor Viewer("Viewer（只读审计员）")
+
+    %% ==================== 系统边界 ====================
+    systemBoundary Mod3("自适应长期记忆子系统")
+        UC17("UC-17 已解决故障的长期记忆蒸馏")
+        UC18("UC-18 长期记忆检索、版本更新与维护")
+        UC15Ref("UC-15 修复计划人机协同审批与执行验证") <<ref>>
+        UC14Ref("UC-14 诊断日志与上下文密钥脱敏") <<ref>>
+    end
+
+    %% ==================== 次参与者 / 外部系统 ====================
+    actor LLMAPI("外部大模型接口（LLM API）") <<external>>
+
+    %% ==================== 角色泛化继承 ====================
+    Operator --|> Viewer
+
+    %% ==================== 主参与者关联 ====================
+    Operator -- UC17
+    Operator -- "检索与维护" -- UC18
+    Viewer -- "只读查阅" -- UC18
+
+    %% ==================== 用例间关系（严格 UML include / extend） ====================
+    UC17 ..> : extend UC15Ref
+    UC17 ..> : include UC14Ref
+
+    %% ==================== 次参与者关联 ====================
+    UC17 -- LLMAPI
+
+    %% ==================== 扩展点注记 ====================
+    note for UC17 "扩展点：UC-15 验证收敛并置事件为 Resolved 后触发蒸馏（生成 Pending Review 草案）"
+
+    %% ==================== 样式定义 ====================
+    classDef usecase fill:#F1F8E9,stroke:#2E7D32,stroke-width:1.5px,color:#1B5E20
+    classDef refUsecase fill:#ECEFF1,stroke:#546E7A,stroke-width:1.5px,stroke-dasharray:4 2,color:#37474F
+
+    class UC17,UC18 usecase
+    class UC15Ref,UC14Ref refUsecase

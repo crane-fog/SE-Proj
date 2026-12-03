@@ -1,0 +1,61 @@
+usecase-beta
+    direction LR
+
+    %% ==================== 主参与者 ====================
+    actor Admin("Admin（管理员）")
+    actor Operator("Operator（运维员）")
+    actor Viewer("Viewer（只读审计员）")
+    actor Timer("系统时钟") <<trigger>>
+    actor Prom("Prometheus") <<external>>
+
+    %% ==================== 系统边界 ====================
+    systemBoundary Mod1("基础设施、权限控制与监控告警子系统")
+        UC01("UC-01 多角色登录与访问控制")
+        UC02("UC-02 用户角色分配与账号管理")
+        UC03("UC-03 受管节点注册与凭据加密存储")
+        UC04("UC-04 节点 SSH 连通性测试与下线移除")
+        UC05("UC-05 声明式 YAML 基线编写与校验")
+        UC06("UC-06 状态基线试运行与启用调度")
+        UC07("UC-07 周期性自动状态漂移探测")
+        UC08("UC-08 节点健康概览与实时漂移查看")
+        UC09("UC-09 Prometheus /metrics 指标暴露")
+        UC10("UC-10 Alertmanager 异常告警推送")
+    end
+
+    %% ==================== 次参与者 / 外部系统 ====================
+    actor SSHNode("受管 Linux 节点（SSH）") <<external>>
+    actor AlertMgr("Alertmanager / 外部消息通道") <<external>>
+
+    %% ==================== 角色泛化继承 ====================
+    Admin --|> Operator
+    Operator --|> Viewer
+
+    %% ==================== 主参与者关联 ====================
+    Viewer -- UC01
+    Viewer -- UC08
+
+    Operator -- UC05
+    Operator -- UC06
+
+    Admin -- UC02
+    Admin -- UC03
+    Admin -- UC04
+
+    Timer -- UC07
+    Prom -- UC09
+    Prom -- UC10
+
+    %% ==================== 次参与者关联 ====================
+    UC04 -- SSHNode
+    UC06 -- SSHNode
+    UC07 -- SSHNode
+    UC10 -- AlertMgr
+
+    %% ==================== 前置与非功能约束注记 ====================
+    note for UC01 "所有人工操作用例均以完成身份鉴权与 RBAC 校验为前置条件"
+    note for UC07 "«NFR / US-19, US-20» 20节点/60s，单节点＜2s；LLM 故障时不中断"
+
+    %% ==================== 样式定义 ====================
+    classDef usecase fill:#F1F8E9,stroke:#2E7D32,stroke-width:1.5px,color:#1B5E20
+
+    class UC01,UC02,UC03,UC04,UC05,UC06,UC07,UC08,UC09,UC10 usecase
