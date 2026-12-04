@@ -1,0 +1,70 @@
+sequenceDiagram
+    autonumber
+    participant Clock as 系统时钟
+    participant Sched as ReconciliationScheduler
+    participant Node as 受管 Linux 节点 (SSH)
+    participant Metrics as MetricsAlertBridge
+    participant DB as SQLite (Incident/Memory)
+    participant Policy as LLMConfigPolicy
+    participant Diag as DiagnosisSession (LLM)
+    participant Gate as CommandSecurityGate
+    participant Redact as SecretRedactor
+
+    Clock->>Sched: 周期到达触发 Active 基线探测 (UC-07)
+    Sched->>Node: 执行控制面内置参数化只读探针（绕过 LLM 审查）
+    alt 节点 SSH 超时或不可达
+        Node-->>Sched: 连接超时 / 认证异常
+        Sched->>Metrics: 标记节点离线指标并启用指数退避（不阻塞其他节点）
+    else 探测返回实际运行态
+        Node-->>Sched: 返回系统/服务/容器实际状态快照
+        Sched->>Metrics: 刷新节点在线态与探测耗时 /metrics (UC-09)
+        alt 实际态符合期望基线（无漂移）
+            Sched->>DB: 查询该逻辑键是否存在未关闭事件
+            opt 存在未关闭事件（外部恢复或瞬态自愈）
+                Sched->>DB: 自动收敛关闭为 Resolved，作废关联 Pending 计划为 Superseded
+            end
+        else 检测到状态漂移
+            Sched->>DB: 按逻辑键 (node_id, manifest_id, rule_key) 查重
+            alt 已存在未关闭事件（持续漂移去重）
+                Sched->>DB: 仅更新 last_seen_at、drift_count 与最新观测快照
+            else 无未关闭事件（首次漂移或关闭后再漂移）
+                Sched->>DB: 创建新 Open 故障事件并入诊断队列
+                Sched->>Metrics: 递增漂移计数，Prometheus/Alertmanager 1分钟内推送告警 (UC-10)
+                alt 外部 LLM 接口不可用（UC-20 降级分支）
+                    Sched->>DB: 事件置为 Escalated（保留巡检与告警 100% 运行）
+                else 外部 LLM 可用
+                    Sched->>Policy: 读取最大并发上限与模型配置策略 (UC-11)
+                    Policy-->>Sched: 返回并发上限（默认 3）与诊断模型配置
+                    Sched->>Sched: acquireDiagSlot(nodeId) 获取单节点互斥锁与并发名额
+                    Sched->>Diag: 启动自主只读根因诊断，事件置为 Diagnosing (UC-12)
+                    Diag->>DB: 调用 search_memory() 仅检索 Active 历史记忆 (UC-18)
+                    DB-->>Diag: 返回匹配的历史根因与已验证修复方案
+                    loop ReAct 只读排查循环 (turn <= max_turns)
+                        Diag->>Gate: 提交动态候选命令 exec_readonly_shell(cmd) (UC-13)
+                        alt 第一层静态规则命中确定性 DESTRUCTIVE
+                            Gate-->>Diag: 硬拦截并反馈具体拒绝点与命中规则（写高危审计）
+                        else 第二层独立审查智能体语义分级
+                            alt 判定为 MUTATING / DESTRUCTIVE 或异常 Fail-Closed
+                                Gate-->>Diag: 拒绝诊断阶段执行，提示改用只读命令或写入修复计划
+                            else 判定为 READ_ONLY
+                                Gate-->>Diag: 审查放行 READ_ONLY
+                                Diag->>Node: 通过 SSH 执行动态只读诊断命令
+                                Node-->>Diag: 返回原始日志输出
+                                Diag->>Redact: 截断超长输出并掩码凭据为 [REDACTED_SECRET] (UC-14)
+                                Redact-->>Diag: 返回脱敏净化后的观测上下文
+                            end
+                        end
+                    end
+                    alt 轮数上限内定位根因
+                        Diag->>Gate: 校验 propose_remediation_plan() 静态破坏性拦截
+                        Gate-->>Diag: 方案合规（无确定性破坏指令）
+                        Diag->>DB: 生成版本化 Pending 修复计划，事件置为 Pending Approval (UC-15)
+                    else 超过 max_turns 仍未收敛
+                        Diag->>DB: 终止推理，保留脱敏轨迹，事件置为 Escalated 交人工介入
+                    end
+                    Diag->>Metrics: recordLLMLatency() 记录大模型调用耗时 (UC-09)
+                    Diag->>Sched: 诊断结束，releaseDiagSlot(nodeId) 释放互斥锁与并发名额
+                end
+            end
+        end
+    end
