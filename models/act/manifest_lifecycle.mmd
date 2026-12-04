@@ -1,0 +1,61 @@
+flowchart TD
+    %% ============================================================
+    %% 细化用例活动图 1：UC-05 / UC-06 声明式 YAML 基线编写、校验、试运行与启用调度
+    %% ============================================================
+
+    subgraph LaneOp["泳道一：Operator（运维员 / Admin 继承）"]
+        Start(["开始"])
+        A1["选择受管 Linux 节点并编写 YAML 期望状态基线<br/>（服务/容器/端口/证书/资源阈值 + 自然语言运维意图）"]
+        A2["根据高亮行号与字段说明修正 YAML 基线"]
+        A3["查看期望值 vs 实际值并排差异报告"]
+        A4{"是否确认启用<br/>定时调度？"}
+        A5["仅保存为 Draft 草稿<br/>（不加入定时调度）"]
+        EndDraft(["结束：草稿保存"])
+    end
+
+    subgraph LaneCP["泳道二：控制面（基线校验器与调度器）"]
+        B1["执行 YAML 语法解析与 Schema 必填字段校验"]
+        B2{"语法与 Schema<br/>校验通过？"}
+        B3["阻断保存与激活<br/>返回具体报错行号与字段说明"]
+        B4["组装内置参数化只读 SSH 探测指令"]
+        B5{"SSH 探测是否<br/>成功返回？"}
+        B6["提示连接超时或认证失败原因<br/>仅允许以 Draft 保存，拒绝激活"]
+        B7["逐项比对期望状态与实际状态生成差异视图"]
+        B8["将基线状态置为 Active 存入 SQLite<br/>注册至定时探测调度队列 (UC-07)"]
+        EndActive(["结束：已激活调度"])
+    end
+
+    subgraph LaneNode["泳道三：受管 Linux 节点 (SSH)"]
+        C1["通过 SSH 执行即时只读试运行探针<br/>采集宿主机/服务/容器实际运行态"]
+    end
+
+    Start --> A1
+    A1 --> B1
+    B1 --> B2
+    B2 -- "否（扩展 2a）" --> B3
+    B3 --> A2
+    A2 --> B1
+    B2 -- "是" --> B4
+    B4 --> C1
+    C1 --> B5
+    B5 -- "否（扩展 3a：超时/认证失败）" --> B6
+    B6 --> A5
+    A5 --> EndDraft
+    B5 -- "是" --> B7
+    B7 --> A3
+    A3 --> A4
+    A4 -- "否（继续修改）" --> A2
+    A4 -- "是（点击激活启用）" --> B8
+    B8 --> EndActive
+
+    classDef startend fill:#212121,stroke:#212121,color:#ffffff
+    classDef action fill:#E3F2FD,stroke:#1565C0,color:#0D47A1
+    classDef decision fill:#FFF8E1,stroke:#EF6C00,color:#E65100
+    classDef err fill:#FFEBEE,stroke:#C62828,color:#B71C1C
+    classDef ok fill:#E8F5E9,stroke:#2E7D32,color:#1B5E20
+
+    class Start,EndDraft,EndActive startend
+    class A1,A2,A3,A5,B1,B4,B7,C1 action
+    class A4,B2,B5 decision
+    class B3,B6 err
+    class B8 ok
