@@ -1,34 +1,49 @@
 stateDiagram-v2
     direction TB
 
-    [*] --> Open : 首次漂移或关闭后再漂移<br/>[同一逻辑键无未关闭事件]<br/>/ 创建新事件、记录观测并触发告警
+    [*] --> Open : 首次漂移或关闭后再漂移<br/>[同一逻辑键无未关闭事件]<br/>/ 创建事件、记录观测、告警并排队诊断
 
-    Open --> Open : 周期探测持续漂移<br/>[排队等待名额]<br/>/ 更新 lastSeenAt 与 driftCount（不重复建单）
-    Open --> Diagnosing : 获得单节点锁与全局并发名额<br/>[LLM 接口可用]<br/>/ 启动 DiagnosisSession 并检索 Active 记忆
-    Open --> Escalated : 触发降级策略<br/>[LLM 接口不可用或超时]<br/>/ 记录降级日志、持续告警并转人工
-    Open --> Resolved : 周期探测恢复期望状态<br/>[外部修复或瞬态自愈]<br/>/ 自动收敛关闭（不触发记忆蒸馏）
+    Open --> Diagnosing : 获得单节点锁与全局诊断名额<br/>[已排队且 LLM 可用]<br/>/ 启动 DiagnosisSession 并检索 Active 记忆
+    Open --> Escalated : 调度时 LLM 不可用或超时<br/>[已排队]<br/>/ 退出队列、记录降级日志、持续告警并转人工
+    Open --> Open : Operator 或 Admin 选择重新诊断<br/>[执行后复检仍漂移，正等待选择]<br/>/ 将当前事件重新排队
+    Open --> Escalated : Operator 或 Admin 选择人工接手<br/>/ 取消当前事件的排队（如有）并记录接手人
 
     Diagnosing --> Diagnosing : 执行单轮 ReAct 只读排查<br/>[turnCount < maxTurns && 审查放行 READ_ONLY]<br/>/ SSH 只读执行并脱敏追加上下文
     Diagnosing --> PendingApproval : 调用 propose_remediation_plan<br/>[通过静态破坏性安全拦截]<br/>/ 生成 Pending 计划并释放诊断名额
-    Diagnosing --> Escalated : 推理超限或 LLM 故障<br/>[turnCount >= maxTurns || LLM 不可用]<br/>/ 终止循环、保留脱敏日志并释放名额
-    Diagnosing --> Resolved : 诊断期间周期探测恢复<br/>[外部自动恢复]<br/>/ 终止诊断并自动收敛关闭（不蒸馏）
+    Diagnosing --> Escalated : 推理超限或 LLM 故障<br/>[turnCount >= maxTurns || LLM 不可用]<br/>/ 终止循环、保留脱敏日志、释放名额、持续告警并立即转人工
 
-    PendingApproval --> PendingApproval : 持续漂移 / 更新观测快照；<br/>或 Operator 附约束驳回<br/>/ 原计划置 Rejected 并重规划新 Pending 计划
-    PendingApproval --> Executing : Admin 批准修复计划<br/>[目标计划为有效 Pending 且版本未过时]<br/>/ 事务锁定计划为 Approved 并写审计日志
-    PendingApproval --> Resolved : 审批等待期间探测恢复<br/>[外部自动恢复]<br/>/ 自动收敛关闭并作废待审批计划为 Superseded
+    PendingApproval --> PendingApproval : Operator 或 Admin 附约束驳回<br/>/ 原计划置 Rejected，重新规划新版 Pending 计划
+    PendingApproval --> Executing : Admin 批准修复计划<br/>[目标计划为有效 Pending 且版本未过时]<br/>/ 事务内将计划置 Approved 并写审计日志，结束待审批恢复回调
 
-    Executing --> Resolved : 执行前只读预检发现已自愈<br/>[无需下发变更]<br/>/ 中止下发并置 Resolved（无修复动作，不蒸馏）
-    Executing --> Resolved : 全部命令成功且基线复检通过<br/>[期望状态已收敛]<br/>/ 标记已解决并触发 UC-17 记忆蒸馏草案
-    Executing --> Escalated : 预检前提偏移 / Fail-Fast 部分失败 / SSH 执行超时<br/>[不自动回滚、超时严禁自动重试]<br/>/ 保留各步脱敏结果与快照交人工核查
-    Executing --> Open : 全部命令完成但基线复检仍漂移<br/>[收敛验证未通过]<br/>/ 保持事件打开并提示重新诊断或转人工
+    Executing --> Resolved : 执行前只读预检发现已自愈<br/>/ 中止下发并自动关闭（无修复动作，不蒸馏）
+    Executing --> Resolved : 全部命令成功且基线复检通过<br/>/ 标记已解决并触发 UC-17 记忆蒸馏草案
+    Executing --> Escalated : 预检前提偏移、Fail-Fast 失败或 SSH 执行超时<br/>/ 停止后续命令，保留脱敏结果与快照，进入人工核查<br/>（不自动回滚，超时严禁自动重试）
+    Executing --> Open : 全部命令完成但基线复检仍漂移<br/>/ 展示差异，保留当前事件，等待人工选择
 
-    Escalated --> Resolved : 人工排查修复并确认关闭<br/>[基线复检通过且有修复记录]<br/>/ 标记人工解决并触发 UC-17 记忆蒸馏草案
-    Escalated --> Resolved : 周期探测自动恢复<br/>[无人工修复动作]<br/>/ 自动收敛关闭（不触发蒸馏）
+    Escalated --> Resolved : 人工核查并确认基线已恢复<br/>/ 记录核查结论及实际修复步骤<br/>[有已验证的修复记录] 触发 UC-17 记忆蒸馏草案
 
-    Resolved --> [*] : 事件归档闭环<br/>（后续再漂移将新建独立 Open 事件）
+    state "周期探测器（恢复处理）" as ProbeRecovery
+    Open --> ProbeRecovery : 探测恢复 / 传入撤销排队回调（如有）
+    Diagnosing --> ProbeRecovery : 探测恢复 / 传入终止诊断并释放名额的回调
+    PendingApproval --> ProbeRecovery : 探测恢复 / 传入作废待审计划的回调（置 Superseded）
+    Escalated --> ProbeRecovery : 探测恢复<br/>[无需执行异常核查且无人工修复动作]<br/>/ 传入空回调
+    ProbeRecovery --> Resolved : 调用入口传入的回调，统一按自动恢复关闭（不蒸馏）
+
+    Resolved --> [*] : 事件归档（后续再漂移将新建独立 Open 事件）
 
     note right of Open
-        不变量约束：
         同一逻辑故障键 (node_id, manifest_id, rule_key)
-        最多存在 1 个未关闭（非 Resolved）事件
+        最多存在一个未关闭事件。执行后复检仍漂移时，
+        只有选择重新诊断才将该事件重新排队。
+    end note
+
+    note right of PendingApproval
+        Admin 微调命令参数后，旧计划置为 Superseded。
+        新版本须重新通过 UC-13 安全审查，Admin 才可批准该版本。
+    end note
+
+    note right of ProbeRecovery
+        Active 基线统一周期巡检。持续漂移只更新当前事件的
+        lastSeenAt、driftCount 和观测快照，事件保持原状态。
+        此处汇合各入口的恢复回调，不新增持久化事件状态。
     end note
