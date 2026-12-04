@@ -1,0 +1,73 @@
+flowchart TD
+    %% ============================================================
+    %% 细化用例活动图 2：UC-13 / UC-14 双层命令安全审查关卡与密钥脱敏
+    %% ============================================================
+
+    subgraph LaneCaller["泳道一：调用方（诊断 / 对话 / 审批微调）"]
+        Start(["开始"])
+        A1{"命令来源类型？"}
+        A2["控制面内置参数化确定性探针<br/>（UC-04 / UC-06 / UC-07）"]
+        A3["Agent 动态候选命令 或<br/>Admin 微调修复命令"]
+        A4["接收具体拒绝点与违规片段<br/>在 max_turns 内修正方案"]
+        A5["执行 SSH 命令并捕获原始输出"]
+        A6["获得安全净化后的上下文 / 入库文本"]
+        EndOk(["结束"])
+    end
+
+    subgraph LaneL1["泳道二：第一层（确定性静态安全策略引擎）"]
+        B1["匹配不可逆破坏性指令规则库<br/>（如 rm -rf /、mkfs、dd 写块设备、停 sshd、base64|sh）"]
+        B2{"命中静态<br/>破坏性规则？"}
+        B3["无条件硬拦截判定 DESTRUCTIVE<br/>（独立 LLM 无权推翻）"]
+    end
+
+    subgraph LaneL2["泳道三：第二层（独立命令审查智能体）"]
+        C1["送入上下文隔离的独立审查智能体进行语义分级"]
+        C2{"审查服务可用且<br/>命令无混淆？"}
+        C3["触发 Fail-Closed 阻断<br/>（禁止无人值守执行，不阻断 UC-07 巡检）"]
+        C4{"语义安全等级？"}
+        C5["放行 READ_ONLY<br/>允许诊断与对话阶段自动执行"]
+        C6["判定 MUTATING<br/>诊断阶段拦截，仅允许作为修复计划提交 UC-15 审批"]
+        C7["判定隐蔽 DESTRUCTIVE<br/>全场景无条件硬拦截"]
+    end
+
+    subgraph LaneSec["泳道四：密钥脱敏中间件与安全审计"]
+        D1["写入高危安全审计日志并触发告警"]
+        D2["截断超长日志输出<br/>掩码 API Key / Bearer Token / 密码 / PEM 私钥<br/>统一替换为 [REDACTED_SECRET]"]
+    end
+
+    Start --> A1
+    A1 -- "内置预定义探针（绕过 LLM 审查）" --> A2
+    A2 --> A5
+    A1 -- "动态生成 / 人工微调" --> A3
+    A3 --> B1
+    B1 --> B2
+    B2 -- "是（确定性破坏指令）" --> B3
+    B3 --> D1
+    D1 --> A4
+    A4 --> EndOk
+    B2 -- "否" --> C1
+    C1 --> C2
+    C2 -- "否（扩展 2a：混淆/超时/503）" --> C3
+    C3 --> D1
+    C2 -- "是" --> C4
+    C4 -- "DESTRUCTIVE" --> C7
+    C7 --> D1
+    C4 -- "MUTATING" --> C6
+    C6 --> A4
+    C4 -- "READ_ONLY" --> C5
+    C5 --> A5
+    A5 --> D2
+    D2 --> A6
+    A6 --> EndOk
+
+    classDef startend fill:#212121,stroke:#212121,color:#ffffff
+    classDef action fill:#E3F2FD,stroke:#1565C0,color:#0D47A1
+    classDef decision fill:#FFF8E1,stroke:#EF6C00,color:#E65100
+    classDef err fill:#FFEBEE,stroke:#C62828,color:#B71C1C
+    classDef ok fill:#E8F5E9,stroke:#2E7D32,color:#1B5E20
+
+    class Start,EndOk startend
+    class A2,A3,A4,A5,A6,B1,C1,C6,D2 action
+    class A1,B2,C2,C4 decision
+    class B3,C3,C7,D1 err
+    class C5 ok
