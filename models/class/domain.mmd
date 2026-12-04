@@ -1,0 +1,308 @@
+classDiagram
+    direction TB
+
+    %% ============================================================
+    %% 包一：基础设施、权限与监控包（InfraGovernance）
+    %% 底层基础包：零对外依赖
+    %% ============================================================
+    namespace InfraGovernance {
+        class UserAccount {
+            +String userId
+            +String username
+            +UserRole role
+            +AccountStatus status
+            +authenticate() bool
+            +hasPermission(action) bool
+            +assignRole(role) void
+            +deactivate() void
+        }
+
+        class AuditLog {
+            +String logId
+            +String actionType
+            +String targetRef
+            +String outcome
+            +String detail
+            +DateTime timestamp
+            +append() void
+            +verifyIntegrity() bool
+        }
+
+        class ManagedNode {
+            +String nodeId
+            +String name
+            +String host
+            +int port
+            +String sshUser
+            +NodeHealth healthStatus
+            +DateTime lastProbeAt
+            +int consecutiveFailures
+            +DateTime backoffUntil
+            +testConnectivity() ProbeResult
+            +isInBackoff() bool
+            +markOffline() void
+            +remove() void
+        }
+
+        class EncryptedCredential {
+            +String credentialId
+            +CredentialKind kind
+            +String encryptedPayload
+            +int keyVersion
+            +encrypt(plaintext) void
+            +decrypt() Secret
+            +rotate() void
+        }
+
+        class StateManifest {
+            +String manifestId
+            +String yamlContent
+            +String opsIntent
+            +int intervalSec
+            +ManifestStatus status
+            +validateSchema() ValidationReport
+            +dryRun() DriftProbeResult
+            +activate() void
+            +suspend() void
+        }
+
+        class DriftProbeResult {
+            +String probeId
+            +String ruleKey
+            +String expectedState
+            +String actualState
+            +bool isDrifted
+            +int durationMs
+            +DateTime observedAt
+            +evaluateDrift() bool
+        }
+
+        class MetricsAlertBridge {
+            +Map nodeHealthStates
+            +List probeDurationsMs
+            +int totalDriftCount
+            +int pendingApprovalCount
+            +List llmCallLatenciesMs
+            +recordProbeMetrics(result) void
+            +syncIncidentMetrics(incident) void
+            +recordLLMLatency(durationMs) void
+            +renderOpenMetrics() String
+        }
+    }
+
+    %% ============================================================
+    %% 包二：安全策略、脱敏与模型配置包（SecurityPolicy）
+    %% 仅依赖底层 InfraGovernance
+    %% ============================================================
+    namespace SecurityPolicy {
+        class LLMConfigPolicy {
+            +String endpointUrl
+            +String diagnosisModel
+            +String reviewerModel
+            +int maxTurns
+            +int maxConcurrentDiag
+            +int sshTimeoutSec
+            +List customRedactionRules
+            +validateEndpoint() bool
+        }
+
+        class CommandSecurityGate {
+            +List staticDestructiveRules
+            +bool failClosedEnabled
+            +evaluateDynamicCommand(cmd) SecurityDecision
+            +matchStaticDestructive(cmd) bool
+            +invokeReviewerAgent(cmd) SecurityDecision
+        }
+
+        class SecurityDecision {
+            +String command
+            +SecurityLevel level
+            +ReviewLayer layer
+            +bool allowed
+            +String rejectionReason
+            +isReadOnly() bool
+            +isDestructive() bool
+            +formatFeedbackForLLM() String
+        }
+
+        class SecretRedactor {
+            +List builtinPatterns
+            +int maxOutputBytes
+            +redact(rawText) String
+            +truncateOutput(text) String
+        }
+    }
+
+    %% ============================================================
+    %% 包三：故障协调与人机协同包（ReconciliationHITL）
+    %% ============================================================
+    namespace ReconciliationHITL {
+        class ReconciliationScheduler {
+            +int activeDiagCount
+            +List pendingDiagEvents
+            +scheduleManifest(manifest) void
+            +runBuiltinProbe(node, manifest) DriftProbeResult
+            +deduplicateOrOpen(probe) Incident
+            +acquireDiagSlot(nodeId) bool
+            +releaseDiagSlot(nodeId) void
+            +dispatchDiagnosis() void
+        }
+
+        class Incident {
+            +String incidentId
+            +String logicalKey
+            +IncidentStatus status
+            +int driftCount
+            +DateTime openedAt
+            +DateTime lastSeenAt
+            +String closeReason
+            +updateObservation(probe) void
+            +markResolved(reason) void
+            +escalate(reason) void
+        }
+
+        class DiagnosisSession {
+            +String sessionId
+            +SessionMode mode
+            +String initiatedBy
+            +int turnCount
+            +int maxTurns
+            +String rootCauseSummary
+            +assembleContext(memories) Context
+            +runNextTurn() DiagnosticStep
+            +submitPlan(plan) RemediationPlan
+            +abortOnLimit() void
+        }
+
+        class DiagnosticStep {
+            +int stepNo
+            +String hypothesis
+            +String candidateCommand
+            +String redactedOutput
+            +attachRedactedOutput(text) void
+            +recordRejection(reason) void
+        }
+
+        class RemediationPlan {
+            +String planId
+            +int version
+            +String rootCause
+            +PlanStatus status
+            +PlanExecPhase execPhase
+            +bool isModified
+            +String reviewedBy
+            +String rejectConstraint
+            +approve(adminId) void
+            +revise(actions, adminId) RemediationPlan
+            +reject(constraint) void
+            +supersede() void
+            +verifyNotStale(ver) bool
+        }
+
+        class RemediationAction {
+            +int seqNo
+            +String description
+            +String command
+            +SecurityLevel riskLevel
+            +ActionExecStatus execStatus
+            +int exitCode
+            +String redactedOutput
+            +markSucceeded(out) void
+            +markFailed(code, out) void
+            +markSkipped() void
+            +markUncertainTimeout() void
+        }
+
+        class RemediationExecutor {
+            +approveAndLock(plan, ver, admin) bool
+            +revisePlan(plan, actions, admin) RemediationPlan
+            +rejectAndReplan(plan, constraint) RemediationPlan
+            +runPreCheck(incident, node) DriftProbeResult
+            +executeOrderedActions(plan, node) void
+            +verifyConvergence(incident, node) DriftProbeResult
+        }
+    }
+
+    %% ============================================================
+    %% 包四：自适应长期记忆包（AdaptiveMemory）
+    %% ============================================================
+    namespace AdaptiveMemory {
+        class MemoryRecord {
+            +String memoryId
+            +List symptomKeywords
+            +String rootCause
+            +List remediationSteps
+            +List scopeTags
+            +MemoryStatus status
+            +bool isModified
+            +String confirmedBy
+            +int hitCount
+            +DateTime lastVerifiedAt
+            +confirmCommit() void
+            +discard() void
+            +incrementHit() void
+            +supersedeWith(newRec) void
+            +archive() void
+        }
+
+        class MemoryDistiller {
+            +distillFromIncident(incident) MemoryRecord
+            +commitThreeBranchTx(draft, operator) void
+            +discardDraft(draft, operator) void
+            +searchActiveMemories(keywords, count) List
+        }
+    }
+
+    %% ============================================================
+    %% 包一内部结构（InfraGovernance）
+    %% ============================================================
+    AuditLog "0..*" --> "0..1" UserAccount : actor
+    StateManifest "0..*" --> "1" UserAccount : maintainedBy
+    ManagedNode "0..1" *-- "1" EncryptedCredential : 持有 SSH 凭据 {xor}
+    ManagedNode "1" *-- "0..*" StateManifest : 绑定声明式基线
+    DriftProbeResult "0..*" --> "1" ManagedNode : targetNode
+    DriftProbeResult "0..*" --> "1" StateManifest : 比对基线规则
+
+    %% ============================================================
+    %% 包二内部及底层依赖（SecurityPolicy -> InfraGovernance）
+    %% ============================================================
+    LLMConfigPolicy "0..1" *-- "1" EncryptedCredential : 持有 API Key {xor}
+    CommandSecurityGate "1" --> "0..*" SecurityDecision : 输出分级判定
+    CommandSecurityGate ..> LLMConfigPolicy : 读取审查策略
+    SecretRedactor ..> LLMConfigPolicy : 加载自定义脱敏规则
+    CommandSecurityGate ..> AuditLog : 高危拦截审计
+
+    %% ============================================================
+    %% 包三内部结构（ReconciliationHITL）
+    %% ============================================================
+    ReconciliationScheduler "1" --> "0..*" Incident : 去重与并发调度
+    Incident "1" *-- "0..*" RemediationPlan : 版本化修复计划
+    DiagnosisSession "0..*" --> "0..1" Incident : 诊断关联事件
+    DiagnosisSession "1" *-- "0..*" DiagnosticStep : 记录推理轨迹
+    DiagnosisSession "1" --> "0..*" RemediationPlan : 提交修复计划
+    RemediationPlan "1" *-- "1..*" RemediationAction : 包含有序步骤
+    RemediationPlan "0..1" --> "0..1" RemediationPlan : supersededBy
+    RemediationExecutor ..> RemediationPlan : 审批校验与执行闭环
+
+    %% ============================================================
+    %% 包三向下核心依赖（省略可传递与横切重复虚线，详见证顺序图）
+    %% ============================================================
+    ReconciliationScheduler ..> StateManifest : 调度 Active 基线
+    ReconciliationScheduler ..> MetricsAlertBridge : 刷新监控指标
+    Incident "0..*" --> "1" ManagedNode : targetNode
+    Incident "0..1" --> "0..*" DriftProbeResult : 记录观测快照
+    DiagnosisSession ..> CommandSecurityGate : 动态命令审查
+    DiagnosisSession ..> SecretRedactor : 观测输出脱敏
+    DiagnosticStep "0..1" --> "0..1" SecurityDecision : 关联审查判定
+    RemediationExecutor ..> CommandSecurityGate : 微调命令审查
+    RemediationExecutor ..> AuditLog : 审批与中止审计
+
+    %% ============================================================
+    %% 包四内部及跨包结构（AdaptiveMemory）
+    %% ============================================================
+    MemoryDistiller "1" --> "0..*" MemoryRecord : 蒸馏与三分支事务
+    MemoryDistiller ..> Incident : 提取已解决轨迹
+    MemoryDistiller ..> SecretRedactor : 蒸馏二次脱敏
+    DiagnosisSession "0..*" --> "0..*" MemoryRecord : 检索 Active 记忆
+    MemoryRecord "0..*" --> "0..1" MemoryRecord : matchedMemory
+    MemoryRecord "0..1" --> "0..1" MemoryRecord : supersededBy
