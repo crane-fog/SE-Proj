@@ -1,0 +1,88 @@
+flowchart TD
+    %% ============================================================
+    %% 细化用例活动图 3：UC-15 / UC-16 人机协同审批、预检、Fail-Fast 与复检收敛
+    %% ============================================================
+
+    subgraph LaneHuman["泳道一：Operator / Admin（人机协同决策）"]
+        Start(["开始"])
+        H1["审阅告警摘要、命中记忆、脱敏诊断轨迹与版本化修复计划"]
+        H2{"审阅决策？"}
+        H3["Operator / Admin 附自然语言约束驳回 (UC-16)"]
+        H4["Admin 微调修复命令参数 (UC-15 2a)"]
+        H5["Admin 提交目标版本“批准并执行”请求"]
+        H6["接收“计划状态已过时，请刷新”提示"]
+    end
+
+    subgraph LaneCP["泳道二：控制面（状态保护、审批与执行引擎）"]
+        C1["原计划置 Rejected，驱动智能体重规划新版本 Pending 计划"]
+        C2["原计划置 Superseded，新版本过 UC-13 审查并标 is_modified=true"]
+        C3{"事务校验计划仍为<br/>有效 Pending？"}
+        C4["拒绝过时/并发重复审批 (扩展 2d)"]
+        C5["原子锁定计划为 Approved、事件为 Executing，写审批审计日志"]
+        C6{"执行前只读预检<br/>结果？"}
+        C7["中止变更下发，写审计日志<br/>事件置 Resolved（无需修复，不蒸馏）"]
+        C8["中止变更下发<br/>事件置 Escalated 提示重诊/核查"]
+        C9{"单条命令执行<br/>结果？"}
+        C10["脱敏持久化输出，检查是否还有下一条命令"]
+        C11{"所有命令<br/>均已执行？"}
+        C12["Fail-Fast 中止后续队列（标 Skipped）<br/>不自动回滚，采集只读快照并置 Escalated"]
+        C13["SSH 超时严禁自动重试，停止后续队列<br/>采集只读快照并置 Escalated 交人工核查"]
+        C14{"基线复检<br/>是否收敛？"}
+        C15["计划置 Completed，事件置 Resolved<br/>自动触发 UC-17 自适应记忆蒸馏"]
+        C16["保持事件打开，展示复检差异<br/>提示重新诊断或转人工修复"]
+        EndDone(["结束"])
+    end
+
+    subgraph LaneNode["泳道三：受管 Linux 节点 (SSH)"]
+        N1["执行轻量级只读状态预检 (UC-07)"]
+        N2["按序执行当前变更修复命令"]
+        N3["重跑声明式状态基线探测验证收敛 (UC-07)"]
+    end
+
+    Start --> H1
+    H1 --> H2
+    H2 -- "附约束驳回 (2b)" --> H3
+    H3 --> C1
+    C1 --> H1
+    H2 -- "微调参数 (2a)" --> H4
+    H4 --> C2
+    C2 --> H1
+    H2 -- "批准执行" --> H5
+    H5 --> C3
+    C3 -- "否（2d：已被审批/驳回/微调）" --> C4
+    C4 --> H6
+    H6 --> EndDone
+    C3 -- "是" --> C5
+    C5 --> N1
+    N1 --> C6
+    C6 -- "已自行恢复 (3a)" --> C7
+    C7 --> EndDone
+    C6 -- "节点失联/前提偏移 (3a)" --> C8
+    C8 --> EndDone
+    C6 -- "漂移前提仍成立" --> N2
+    N2 --> C9
+    C9 -- "非零退出码 (3c)" --> C12
+    C12 --> EndDone
+    C9 -- "SSH 超时 (3b)" --> C13
+    C13 --> EndDone
+    C9 -- "退出码 0（成功）" --> C10
+    C10 --> C11
+    C11 -- "否（下一条）" --> N2
+    C11 -- "是（全部成功）" --> N3
+    N3 --> C14
+    C14 -- "是（收敛通过）" --> C15
+    C15 --> EndDone
+    C14 -- "否（4a：仍漂移）" --> C16
+    C16 --> EndDone
+
+    classDef startend fill:#212121,stroke:#212121,color:#ffffff
+    classDef action fill:#E3F2FD,stroke:#1565C0,color:#0D47A1
+    classDef decision fill:#FFF8E1,stroke:#EF6C00,color:#E65100
+    classDef err fill:#FFEBEE,stroke:#C62828,color:#B71C1C
+    classDef ok fill:#E8F5E9,stroke:#2E7D32,color:#1B5E20
+
+    class Start,EndDone startend
+    class H1,H3,H4,H5,H6,C1,C2,C5,C10,C16,N1,N2,N3 action
+    class H2,C3,C6,C9,C11,C14 decision
+    class C4,C8,C12,C13 err
+    class C7,C15 ok
