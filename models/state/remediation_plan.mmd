@@ -1,0 +1,36 @@
+stateDiagram-v2
+    direction TB
+
+    [*] --> Pending : 智能体提交修复方案或重规划生成<br/>[通过 UC-13 静态破坏性拦截]<br/>/ 绑定计划版本号、目标节点与命令列表
+
+    Pending --> Approved : Admin 批准执行<br/>[当前状态为 Pending && 版本号一致]<br/>/ 单事务原子锁定状态并写入审批审计日志
+    Pending --> Rejected : Operator / Admin 附约束驳回<br/>[UC-16 驳回重规划]<br/>/ 记录约束反馈并驱动智能体生成新版本计划
+    Pending --> Superseded : Admin 微调命令参数<br/>[新版本再次通过 UC-13 安全审查]<br/>/ 原计划失效并生成新版本 Pending（isModified=true）
+    Pending --> Superseded : 关联故障事件自动恢复收敛<br/>[UC-07 周期探测满足基线]<br/>/ 自动作废未执行计划
+
+    state Approved {
+        direction TB
+        [*] --> PreChecking : 触发执行前只读状态预检 (UC-07)
+        PreChecking --> Running : 预检通过<br/>[节点可达 && 漂移前提仍成立]<br/>/ 按序下发第 1 条已批准命令
+        PreChecking --> PreCheckAborted : 节点已自愈 或 失联/前提已偏移<br/>/ 中止变更下发、写审计日志（自愈置 Resolved，偏移置 Escalated）
+        Running --> Running : 当前命令退出码为 0<br/>[仍有后续待执行命令]<br/>/ 脱敏持久化输出并执行下一条
+        Running --> Completed : 全部命令退出码为 0<br/>/ 触发声明式基线复检验证收敛
+        Running --> PartialFailed : 任一命令返回非零退出码<br/>[Fail-Fast 策略]<br/>/ 立即中止后续命令（标记 Skipped），不自动回滚，重跑只读快照并置 Escalated
+        Running --> TimeoutUncertain : SSH 执行超时<br/>[严禁自动重试]<br/>/ 立即停止后续队列，采集只读快照并置 Escalated 交人工核查
+
+        PreCheckAborted --> [*]
+        Completed --> [*]
+        PartialFailed --> [*]
+        TimeoutUncertain --> [*]
+    }
+
+    Approved --> [*]
+    Rejected --> [*]
+    Superseded --> [*]
+
+    note right of Pending
+        并发与过时审批保护：
+        仅 Pending 态允许触发一次审批。
+        若旧页面在状态变为 Approved / Rejected / Superseded 后
+        再次提交审批，服务端一律拒绝并提示“计划状态已过时，请刷新”。
+    end note
