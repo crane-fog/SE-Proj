@@ -1,3 +1,4 @@
+
 sequenceDiagram
     autonumber
     participant Clock as 系统时钟
@@ -35,35 +36,47 @@ sequenceDiagram
                 else 外部 LLM 可用
                     Sched->>Policy: 读取最大并发上限与模型配置策略 (UC-11)
                     Policy-->>Sched: 返回并发上限（默认 3）与诊断模型配置
-                    Sched->>Sched: acquireDiagSlot(nodeId) 获取单节点互斥锁与并发名额
+                    Note over Sched: 全局并发已满或目标节点已有活跃诊断任务时，<br/>事件保持 Open 并排队等待名额
+                    Sched->>Sched: acquireDiagSlot(nodeId) 成功获取单节点互斥锁与并发名额
                     Sched->>Diag: 启动自主只读根因诊断，事件置为 Diagnosing (UC-12)
                     Diag->>DB: 调用 search_memory() 仅检索 Active 历史记忆 (UC-18)
                     DB-->>Diag: 返回匹配的历史根因与已验证修复方案
-                    loop ReAct 只读排查循环 (turn <= max_turns)
-                        Diag->>Gate: 提交动态候选命令 exec_readonly_shell(cmd) (UC-13)
-                        alt 第一层静态规则命中确定性 DESTRUCTIVE
-                            Gate-->>Diag: 硬拦截并反馈具体拒绝点与命中规则（写高危审计）
-                        else 第二层独立审查智能体语义分级
-                            alt 判定为 MUTATING / DESTRUCTIVE 或异常 Fail-Closed
-                                Gate-->>Diag: 拒绝诊断阶段执行，提示改用只读命令或写入修复计划
-                            else 判定为 READ_ONLY
-                                Gate-->>Diag: 审查放行 READ_ONLY
-                                Diag->>Node: 通过 SSH 执行动态只读诊断命令
-                                Node-->>Diag: 返回原始日志输出
-                                Diag->>Redact: 截断超长输出并掩码凭据为 [REDACTED_SECRET] (UC-14)
-                                Redact-->>Diag: 返回脱敏净化后的观测上下文
+                    Diag->>Diag: assembleContext(memories) 组装初始脱敏诊断上下文（声明式 YAML 基线、漂移告警详情与命中历史记忆）
+
+                    Note over Sched,Diag: 若周期探测发现故障已恢复，则终止当前诊断，<br/>禁止继续提交修复计划，并确保诊断名额仅释放一次
+
+                    loop ReAct 诊断循环 (未成功提交修复计划 && 诊断 LLM 可用 && 未取消 && turn <= max_turns)
+                        alt 继续只读排查
+                            Diag->>Gate: 提交动态候选命令 exec_readonly_shell(cmd) (UC-13)
+                            alt 第一层静态规则命中确定性 DESTRUCTIVE
+                                Gate-->>Diag: 硬拦截并反馈具体拒绝点与命中规则（写高危审计）
+                            else 第二层独立审查智能体语义分级
+                                alt 判定为 MUTATING / DESTRUCTIVE 或异常 Fail-Closed
+                                    Gate-->>Diag: 拒绝诊断阶段执行，提示改用只读命令或写入修复计划
+                                else 判定为 READ_ONLY
+                                    Gate-->>Diag: 审查放行 READ_ONLY
+                                    Diag->>Node: 通过 SSH 执行动态只读诊断命令
+                                    Node-->>Diag: 返回原始日志输出
+                                    Diag->>Redact: 截断超长输出并掩码凭据为 [REDACTED_SECRET] (UC-14)
+                                    Redact-->>Diag: 返回脱敏净化后的观测上下文
+                                end
+                            end
+                        else 已定位根因，提交修复方案
+                            Diag->>Gate: 校验 propose_remediation_plan() 静态破坏性拦截
+                            alt 命中静态规则确定性 DESTRUCTIVE
+                                Gate-->>Diag: 硬拦截并反馈具体拒绝点与命中规则，供智能体在剩余轮数内修正
+                            else 方案合规
+                                Gate-->>Diag: 方案合规（无确定性破坏指令）
+                                Diag->>DB: 原子校验事件仍为 Diagnosing，生成版本化 Pending 修复计划，事件置为 Pending Approval (UC-15)
                             end
                         end
+                        Diag->>DB: 记录本轮脱敏诊断轨迹（DiagnosticStep，含安全审查拒绝原因）
                     end
-                    alt 轮数上限内定位根因
-                        Diag->>Gate: 校验 propose_remediation_plan() 静态破坏性拦截
-                        Gate-->>Diag: 方案合规（无确定性破坏指令）
-                        Diag->>DB: 生成版本化 Pending 修复计划，事件置为 Pending Approval (UC-15)
-                    else 超过 max_turns 仍未收敛
-                        Diag->>DB: 终止推理，保留脱敏轨迹，事件置为 Escalated 交人工介入
+                    opt 事件仍为 Diagnosing，且诊断 LLM 不可用或超时，或达到 max_turns 仍未成功提交合规修复计划
+                        Diag->>DB: 终止推理，记录异常原因，保留脱敏轨迹，事件置为 Escalated 交人工介入
                     end
                     Diag->>Metrics: recordLLMLatency() 记录大模型调用耗时 (UC-09)
-                    Diag->>Sched: 诊断结束，releaseDiagSlot(nodeId) 释放互斥锁与并发名额
+                    Diag->>Sched: 诊断结束，releaseDiagSlot(nodeId) 释放互斥锁与并发名额（若尚未释放）
                 end
             end
         end
