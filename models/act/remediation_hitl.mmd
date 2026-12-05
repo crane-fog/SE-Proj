@@ -1,88 +1,113 @@
 flowchart TD
-    %% ============================================================
-    %% 细化用例活动图 3：UC-15 / UC-16 人机协同审批、预检、Fail-Fast 与复检收敛
-    %% ============================================================
+    %% UC-15 / UC-16：审批、预检、Fail-Fast 与复检收敛
+    %% 对齐提交 88eb841 的 remediation_plan 状态图。
+    %% Queued 至 UncertainClosed 等为 Approved 内部执行状态；Resolved / Escalated 为故障事件状态。
+    %% 前置条件：已生成通过适用 UC-13 安全检查的版本化 Pending 计划。
 
     subgraph LaneHuman["泳道一：Operator / Admin（人机协同决策）"]
         Start(["开始"])
-        H1["审阅告警摘要、命中记忆、脱敏诊断轨迹与版本化修复计划"]
+        H1["审阅告警、命中记忆、脱敏诊断轨迹与版本化计划"]
         H2{"审阅决策？"}
-        H3["Operator / Admin 附自然语言约束驳回 (UC-16)"]
-        H4["Admin 微调修复命令参数 (UC-15 2a)"]
-        H5["Admin 提交目标版本“批准并执行”请求"]
-        H6["接收“计划状态已过时，请刷新”提示"]
+        H3["Operator / Admin 提交目标版本及驳回约束"]
+        H4["Admin 提交微调候选，不修改已存计划"]
+        H5["Admin 提交目标版本批准请求"]
+        H6["查看权限、状态过时或保存失败原因<br/>刷新后重新审阅，不自动重放操作"]
+        H7["Admin 核查远端命令及最新节点状态，提交证据"]
     end
 
     subgraph LaneCP["泳道二：控制面（状态保护、审批与执行引擎）"]
-        C1["原计划置 Rejected，驱动智能体重规划新版本 Pending 计划"]
-        C2["原计划置 Superseded，新版本过 UC-13 审查并标 is_modified=true"]
-        C3{"事务校验计划仍为<br/>有效 Pending？"}
-        C4["拒绝过时/并发重复审批 (扩展 2d)"]
-        C5["原子锁定计划为 Approved、事件为 Executing，写审批审计日志"]
-        C6{"执行前只读预检<br/>结果？"}
-        C7["中止变更下发，写审计日志<br/>事件置 Resolved（无需修复，不蒸馏）"]
-        C8["中止变更下发<br/>事件置 Escalated 提示重诊/核查"]
-        C9{"单条命令执行<br/>结果？"}
-        C10["脱敏持久化输出，检查是否还有下一条命令"]
-        C11{"所有命令<br/>均已执行？"}
-        C12["Fail-Fast 中止后续队列（标 Skipped）<br/>不自动回滚，采集只读快照并置 Escalated"]
-        C13["SSH 超时严禁自动重试，停止后续队列<br/>采集只读快照并置 Escalated 交人工核查"]
-        C14{"基线复检<br/>是否收敛？"}
-        C15["计划置 Completed，事件置 Resolved<br/>自动触发 UC-17 自适应记忆蒸馏"]
-        C16["保持事件打开，展示复检差异<br/>提示重新诊断或转人工修复"]
-        EndDone(["结束"])
+        C1["单事务校验权限、Pending 状态及版本<br/>条件更新为 Rejected，保存约束、审计及可靠重规划任务"]
+        R1{"驳回事务成功？"}
+        R2["重规划并执行适用 UC-13 检查<br/>按原计划及请求标识去重创建新版 Pending"]
+        R3{"新版生成并保存成功？"}
+        R4["保留旧版 Rejected，记录生成或审查失败<br/>事件置 Escalated，转人工处理"]
+        S1{"微调候选通过 UC-13 审查？"}
+        S2["审查拒绝或超时：不替代旧版<br/>展示拒绝原因；不得绕过审查执行"]
+        C2["单事务重新校验 Admin 权限、Pending 及版本<br/>创建新版 Pending，旧版置 Superseded 并绑定 replacedBy<br/>记录人工修改标记（对应状态图 isModified=true）及审计"]
+        S3{"替代事务成功？"}
+        C5["单事务校验 Admin 权限、有效 Pending 及目标版本<br/>绑定不可变命令与资源，置 Approved / Queued<br/>写审批审计及唯一 executionId 的执行任务 Outbox"]
+        C3{"审批事务成功？"}
+        C4["拒绝无权限、过时或竞争失败的请求<br/>事务失败不留下部分状态；提交结果未知先查询原请求"]
+        Q1["可靠投递任务，按 executionId 去重消费<br/>原子抢占执行权及全部目标资源互斥锁"]
+        Q2{"获取执行权及资源锁？"}
+        Q3["保持 Queued，等待有界退避重调度<br/>重复投递不启动另一执行者"]
+        Q4["排队超过截止时间：PreCheckAborted<br/>记录 QueueExpired，事件置 Escalated"]
+        P1["进入 PreChecking，绑定前提状态版本"]
+        C6{"只读预检结果？"}
+        C7["PreCheckAborted，记录 SelfHealed<br/>事件置 Resolved；无需修复，不蒸馏"]
+        C8["PreCheckAborted，记录具体中止原因<br/>事件置 Escalated"]
+        G1{"当前步骤前提、状态版本及执行权有效？"}
+        G2["首条下发前中止为 PreCheckAborted<br/>已执行过命令则为 ExecutionAborted<br/>其余命令标 Skipped，事件置 Escalated"]
+        E1["进入 Running，事件置 Executing<br/>持久化当前命令下发意图（executionId + 序号）<br/>执行网关校验 fencing token 及步骤前提后才下发"]
+        C9{"当前命令执行结果？"}
+        C10["去重校验结果及当前序号，脱敏持久化成功输出"]
+        C11{"所有命令均成功？"}
+        C12["PartialFailed：保存失败结果、脱敏输出及审计<br/>Fail-Fast，后续标 Skipped，不自动重试或回滚<br/>事件置 Escalated，再尝试只读快照，失败单独记录"]
+        C13["TimeoutUncertain：持久化未知结果、审计及资源隔离<br/>停止队列，禁止自动重发，事件置 Escalated<br/>包括 SSH 超时、断连、执行权丢失及重启后下发结果未知"]
+        M1["进入 ManualReview，创建人工核查任务<br/>尝试只读快照，失败不影响隔离与审计<br/>阻止冲突计划执行，租约到期不得自动解除隔离"]
+        M2{"确认远端已结束或未启动<br/>且有最新有效快照？"}
+        M3["UncertainClosed：记录证据并解除隔离<br/>满足基线置 Resolved，否则维持 Escalated<br/>不恢复原队列；继续修复须新版本重新审批"]
+        V1["进入 Verifying，启动有截止时间的基线复检"]
+        C14{"复检结果？"}
+        C15["Completed，保存验证证据，事件置 Resolved<br/>可靠触发 UC-17，按本次修复标识去重生成 Pending Review 草案<br/>人工确认前不参与检索；蒸馏失败不撤销修复成功"]
+        C16["VerificationFailed，保存差异，事件置 Escalated<br/>提示重新诊断或人工修复"]
+        V2["VerificationUncertain，记录超时、失联或采集失败<br/>事件置 Escalated，不宣告收敛，不蒸馏"]
+        F1["持久化终态及审计，释放本执行的执行权和资源锁<br/>仅用于未下发或已确认命令结束的路径"]
+        EndDone(["本次处理结束"])
     end
 
     subgraph LaneNode["泳道三：受管 Linux 节点 (SSH)"]
-        N1["执行轻量级只读状态预检 (UC-07)"]
-        N2["按序执行当前变更修复命令"]
-        N3["重跑声明式状态基线探测验证收敛 (UC-07)"]
+        N1["执行有超时限制的只读预检 (UC-07)"]
+        N2["按序执行当前已批准命令"]
+        N3["只读探测声明式基线，验证收敛 (UC-07)"]
     end
 
-    Start --> H1
-    H1 --> H2
-    H2 -- "附约束驳回 (2b)" --> H3
-    H3 --> C1
-    C1 --> H1
-    H2 -- "微调参数 (2a)" --> H4
-    H4 --> C2
-    C2 --> H1
-    H2 -- "批准执行" --> H5
-    H5 --> C3
-    C3 -- "否（2d：已被审批/驳回/微调）" --> C4
-    C4 --> H6
-    H6 --> EndDone
-    C3 -- "是" --> C5
-    C5 --> N1
-    N1 --> C6
-    C6 -- "已自行恢复 (3a)" --> C7
-    C7 --> EndDone
-    C6 -- "节点失联/前提偏移 (3a)" --> C8
-    C8 --> EndDone
-    C6 -- "漂移前提仍成立" --> N2
-    N2 --> C9
-    C9 -- "非零退出码 (3c)" --> C12
-    C12 --> EndDone
-    C9 -- "SSH 超时 (3b)" --> C13
-    C13 --> EndDone
-    C9 -- "退出码 0（成功）" --> C10
-    C10 --> C11
-    C11 -- "否（下一条）" --> N2
-    C11 -- "是（全部成功）" --> N3
-    N3 --> C14
-    C14 -- "是（收敛通过）" --> C15
-    C15 --> EndDone
-    C14 -- "否（4a：仍漂移）" --> C16
-    C16 --> EndDone
+    Start --> H1 --> H2
+    H2 -- "附约束驳回" --> H3 --> C1 --> R1
+    R1 -- "成功" --> R2 --> R3
+    R1 -- "失败" --> C4
+    R3 -- "成功" --> H1
+    R3 -- "失败" --> R4 --> EndDone
+    H2 -- "微调参数" --> H4 --> S1
+    S1 -- "通过" --> C2 --> S3
+    S1 -- "拒绝或无法确认" --> S2 --> H1
+    S3 -- "成功" --> H1
+    S3 -- "失败" --> C4
+    H2 -- "批准执行" --> H5 --> C5 --> C3
+    C3 -- "失败或提交结果未知" --> C4 --> H6 --> EndDone
+    C3 -- "已确认成功" --> Q1 --> Q2
+    Q2 -- "资源冲突，未过截止时间" --> Q3 --> Q1
+    Q2 -- "重复任务，已由其他执行者处理" --> EndDone
+    Q2 -- "超过截止时间且尚未开始" --> Q4 --> F1
+    Q2 -- "成功，当前执行者独占" --> P1 --> N1 --> C6
+    C6 -- "已自行恢复" --> C7 --> F1
+    C6 -- "失联、前提偏移、超时或采集失败" --> C8 --> F1
+    C6 -- "有效观测，漂移前提成立" --> G1
+    G1 -- "前提偏移或无法验证，未有命令在执行" --> G2 --> F1
+    G1 -- "执行权丢失或发现下发结果未知" --> C13
+    G1 -- "通过" --> E1
+    E1 -- "网关确认接受下发" --> N2 --> C9
+    E1 -- "确认未下发，前提校验失败" --> G2
+    E1 -- "执行权丢失或下发结果未知" --> C13
+    C9 -- "非零退出码" --> C12 --> F1
+    C9 -- "超时、断连、执行权丢失或恢复后结果未知" --> C13 --> M1 --> H7 --> M2
+    M2 -- "证据不足，继续隔离核查" --> H7
+    M2 -- "证据充分" --> M3 --> F1
+    C9 -- "退出码 0" --> C10 --> C11
+    C11 -- "否，检查下一步前提，允许之前命令的预期变化" --> G1
+    C11 -- "是" --> V1 --> N3 --> C14
+    C14 -- "有效观测且满足基线" --> C15 --> F1
+    C14 -- "有效观测但仍漂移" --> C16 --> F1
+    C14 -- "无法确认" --> V2 --> F1
+    F1 --> EndDone
 
     classDef startend fill:#212121,stroke:#212121,color:#ffffff
     classDef action fill:#E3F2FD,stroke:#1565C0,color:#0D47A1
     classDef decision fill:#FFF8E1,stroke:#EF6C00,color:#E65100
     classDef err fill:#FFEBEE,stroke:#C62828,color:#B71C1C
     classDef ok fill:#E8F5E9,stroke:#2E7D32,color:#1B5E20
-
     class Start,EndDone startend
-    class H1,H3,H4,H5,H6,C1,C2,C5,C10,C16,N1,N2,N3 action
-    class H2,C3,C6,C9,C11,C14 decision
-    class C4,C8,C12,C13 err
+    class H1,H3,H4,H5,H6,H7,C1,R2,C2,C5,Q1,Q3,P1,E1,C10,M1,M3,V1,F1,N1,N2,N3 action
+    class H2,R1,R3,S1,S3,C3,Q2,C6,G1,C9,C11,M2,C14 decision
+    class R4,S2,C4,Q4,C8,G2,C12,C13,C16,V2 err
     class C7,C15 ok
