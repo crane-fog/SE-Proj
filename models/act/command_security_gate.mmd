@@ -11,6 +11,8 @@ flowchart TD
         A4["接收具体拒绝点与违规片段<br/>在 max_turns 内修正方案"]
         A5["执行 SSH 命令并捕获原始输出"]
         A6["获得安全净化后的上下文 / 入库文本"]
+        A7{"只读命令的调用用途？"}
+        ReturnPlan(["向 UC-15 返回本条命令的只读结论<br/>供 Admin 审批新版计划"])
         EndOk(["结束"])
     end
 
@@ -25,7 +27,7 @@ flowchart TD
         C2{"审查服务可用且<br/>命令无混淆？"}
         C3["触发 Fail-Closed 阻断<br/>（禁止无人值守执行，不阻断 UC-07 巡检）"]
         C4{"语义安全等级？"}
-        C5["放行 READ_ONLY<br/>允许诊断与对话阶段自动执行"]
+        C5["判定 READ_ONLY"]
         C6["判定 MUTATING<br/>诊断阶段拦截，仅允许作为修复计划提交 UC-15 审批"]
         C7["判定隐蔽 DESTRUCTIVE<br/>全场景无条件硬拦截"]
     end
@@ -55,7 +57,9 @@ flowchart TD
     C4 -- "MUTATING" --> C6
     C6 --> A4
     C4 -- "READ_ONLY" --> C5
-    C5 --> A5
+    C5 --> A7
+    A7 -- "诊断 / 对话查询" --> A5
+    A7 -- "Admin 微调计划" --> ReturnPlan
     A5 --> D2
     D2 --> A6
     A6 --> EndOk
@@ -66,8 +70,8 @@ flowchart TD
     classDef err fill:#FFEBEE,stroke:#C62828,color:#B71C1C
     classDef ok fill:#E8F5E9,stroke:#2E7D32,color:#1B5E20
 
-    class Start,EndOk startend
+    class Start,EndOk,ReturnPlan startend
     class A2,A3,A4,A5,A6,B1,C1,C6,D2 action
-    class A1,B2,C2,C4 decision
+    class A1,A7,B2,C2,C4 decision
     class B3,C3,C7,D1 err
     class C5 ok
