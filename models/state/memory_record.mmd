@@ -1,16 +1,16 @@
 stateDiagram-v2
     direction TB
 
-    [*] --> PendingReview : 故障经已验证修复置 Resolved<br/>[非无修复动作瞬态自愈 && 经 UC-14 二次脱敏]<br/>/ 调用 commit_memory_record() 暂存草案
+    [*] --> PendingReview : 故障经已验证修复置 Resolved<br/>[非无修复动作瞬态自愈 && 经 UC-14 二次脱敏 && 蒸馏成功]<br/>/ 调用 commit_memory_record() 暂存草案
 
     PendingReview --> PendingReview : Operator 审阅前轻度编辑<br/>/ 更新草案字段（仍不参与检索）
     PendingReview --> PendingReview : 确认入库冲突<br/>[关联 matched_memory_id 已非 Active]<br/>/ 阻断静默覆盖并提示基于最新 Active 复核
     PendingReview --> Active : Operator 确认入库<br/>[matched_memory_id 为空]<br/>/ 单事务转为全新 Active 条目并建立关键词索引
     PendingReview --> Active : Operator 确认入库<br/>[命中旧记忆 && is_modified = true && 旧记录仍为 Active]<br/>/ 单事务写入新版 Active 并同步将旧记录置为 Superseded
-    PendingReview --> Discarded : Operator 确认入库<br/>[命中旧记忆 && is_modified = false && 旧记录仍为 Active]<br/>/ 单事务递增原 Active 记录 hit_count 与 last_verified_at，本草案归档关闭
+    PendingReview --> Discarded : Operator 确认入库<br/>[命中旧记忆 && is_modified = false && 旧记录仍为 Active]<br/>/ 单事务递增原 Active 记录 hit_count、更新 last_verified_at，本草案归档关闭
     PendingReview --> Discarded : Operator 判定一次性偶发异常并丢弃<br/>/ 仅标记草案 Discarded（严禁修改原 Active 记忆）
 
-    Active --> Active : 诊断/对话检索命中 [search_memory()]；<br/>或同类复验递增 hit_count；<br/>或 Operator 编辑修复模板
+    Active --> Active : 诊断/对话检索命中 [search_memory()]（不更新 hit_count）；<br/>或同类故障经验证且未修改，Operator 确认复用（递增 hit_count、更新 last_verified_at）；<br/>或 Operator 编辑修复模板
     Active --> Superseded : 同类故障经人工修改确认入库<br/>[单事务生成新版 Active 记忆]<br/>/ 绑定 supersededBy 并退出检索范围
     Active --> Archived : Operator 人工归档过时经验<br/>[UC-18 记忆中心维护]<br/>/ 退出 search_memory() 检索范围
 
@@ -21,7 +21,13 @@ stateDiagram-v2
     note right of PendingReview
         检索隔离与原子性不变量：
         1. 仅 Active 状态参与 search_memory() 检索；
-        2. Pending Review 草案暂存与 Discarded 丢弃
+        2. Pending Review 草案暂存与人工主动丢弃草案
            均不得影响任何既有 Active 记忆；
-        3. 确认入库的三分支更新在单一 SQLite 事务内原子完成。
+        3. 确认入库的三分支更新在单一 SQLite 事务内原子完成，
+           仅 Pending Review 草案允许确认一次。
+    end note
+
+    note right of Discarded
+        草案生命周期结束，不再参与检索；
+        包括确认复用旧经验后关闭草案与人工主动丢弃。
     end note
