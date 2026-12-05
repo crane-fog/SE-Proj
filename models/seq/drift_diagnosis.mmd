@@ -1,4 +1,3 @@
-
 sequenceDiagram
     autonumber
     participant Clock as 系统时钟
@@ -8,6 +7,7 @@ sequenceDiagram
     participant DB as SQLite (Incident/Memory)
     participant Policy as LLMConfigPolicy
     participant Diag as DiagnosisSession (LLM)
+    participant Distill as MemoryDistiller
     participant Gate as CommandSecurityGate
     participant Redact as SecretRedactor
 
@@ -39,9 +39,12 @@ sequenceDiagram
                     Note over Sched: 全局并发已满或目标节点已有活跃诊断任务时，<br/>事件保持 Open 并排队等待名额
                     Sched->>Sched: acquireDiagSlot(nodeId) 成功获取单节点互斥锁与并发名额
                     Sched->>Diag: 启动自主只读根因诊断，事件置为 Diagnosing (UC-12)
-                    Diag->>DB: 调用 search_memory() 仅检索 Active 历史记忆 (UC-18)
-                    DB-->>Diag: 返回匹配的历史根因与已验证修复方案
+                    Diag->>Distill: 调用 search_memory() 检索历史记忆 (UC-18)
+                    Distill->>DB: searchActiveMemories(keywords, count) 仅查询 Active 记忆
+                    DB-->>Distill: 返回匹配的 MemoryRecord
+                    Distill-->>Diag: 返回历史根因、已验证修复方案及记忆 ID
                     Diag->>Diag: assembleContext(memories) 组装初始脱敏诊断上下文（声明式 YAML 基线、漂移告警详情与命中历史记忆）
+                    Diag->>DB: 记录本次诊断命中的历史记忆及其 ID（供审批与后续蒸馏）
 
                     Note over Sched,Diag: 若周期探测发现故障已恢复，则终止当前诊断，<br/>禁止继续提交修复计划，并确保诊断名额仅释放一次
 
@@ -72,7 +75,7 @@ sequenceDiagram
                         end
                         Diag->>DB: 记录本轮脱敏诊断轨迹（DiagnosticStep，含安全审查拒绝原因）
                     end
-                    opt 事件仍为 Diagnosing，且诊断 LLM 不可用或超时，或达到 max_turns 仍未成功提交合规修复计划
+                    opt 事件仍为 Diagnosing，且（诊断 LLM 不可用或超时，或达到 max_turns 仍未成功提交合规修复计划）
                         Diag->>DB: 终止推理，记录异常原因，保留脱敏轨迹，事件置为 Escalated 交人工介入
                     end
                     Diag->>Metrics: recordLLMLatency() 记录大模型调用耗时 (UC-09)
