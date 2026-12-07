@@ -1,0 +1,60 @@
+%%{init: {'flowchart': {'wrappingWidth': 260}}}%%
+flowchart LR
+    %% ==================== 外部访问与监控 ====================
+    User(["用户浏览器<br/>Admin / Operator / Viewer"])
+    Prom["Prometheus / Alertmanager<br/>指标抓取与告警推送"]
+
+    %% ==================== 控制面 ====================
+    subgraph ControlPlane["控制面"]
+        direction LR
+        API["api<br/>Gin 路由、鉴权中间件<br/>前端静态资源挂载"]
+
+        subgraph Domain["平行业务"]
+            direction TB
+            Recon["recon<br/>漂移探测、只读诊断<br/>HITL 审批与执行"]
+            Memory["memory<br/>自适应长期记忆<br/>检索、蒸馏、维护"]
+        end
+
+        Security["security<br/>命令审查<br/>脱敏、模型配置"]
+        Infra["infra<br/>用户管理、审计日志<br/>节点、YAML"]
+        Platform["platform<br/>配置、GORM/Goose、加密<br/>SSH、LLM、Metrics"]
+        OpenAPI["openapi<br/>OpenAPI 生成模型<br/>（共享 DTO 各包按需依赖）"]
+    end
+
+    %% ==================== 持久化与外部系统 ====================
+    SQLite[("SQLite 数据库")]
+    SSH["受管 Linux 节点"]
+    LLM["外部大模型 API<br/>OpenAI 兼容接口"]
+
+    %% ==================== 交互与单向依赖 ====================
+    User -- "HTTP Web UI & REST" --> API
+    Prom -- "GET /metrics" --> API
+
+    API --> Recon
+    API --> Memory
+    Recon --> Security
+    Memory --> Security
+    Security --> Infra
+    Infra --> Platform
+
+    Platform -- "读写 / 迁移" --> SQLite
+    Platform -- "SSH" --> SSH
+    Platform -- "HTTPS" --> LLM
+
+    %% ==================== 简洁样式 ====================
+    style ControlPlane fill:#fafcff,stroke:#4a90d9,stroke-width:1.5px,color:#1a365d
+    style Domain fill:#fffaf0,stroke:#dd6b20,stroke-width:1.2px,stroke-dasharray:4 3,color:#7b341e
+
+    classDef entry fill:#e8f4fd,stroke:#2b6cb0,stroke-width:1.5px,color:#1a365d
+    classDef core fill:#ebf8ff,stroke:#3182ce,stroke-width:1.5px,color:#1a365d
+    classDef sec fill:#fff5f5,stroke:#c53030,stroke-width:1.5px,color:#742a2a
+    classDef base fill:#f7fafc,stroke:#4a5568,stroke-width:1.5px,color:#1a202c
+    classDef dto fill:#fefcbf,stroke:#b7791f,stroke-width:1.2px,stroke-dasharray:4 3,color:#744210
+    classDef ext fill:#f0fff4,stroke:#2f855a,stroke-width:1.5px,color:#22543d
+
+    class User,Prom entry
+    class API,Recon,Memory core
+    class Security sec
+    class Infra,Platform base
+    class OpenAPI dto
+    class SQLite,SSH,LLM ext
