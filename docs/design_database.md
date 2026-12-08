@@ -78,7 +78,7 @@ SQL 定义同时给出类型、默认值与单字段约束；表级外键、组�
 | `credential_id` | `TEXT NOT NULL REFERENCES credentials(id)` | LLM API 加密凭据 |
 | `diagnosis_model` | `TEXT NOT NULL` | 诊断模型名称 |
 | `reviewer_model` | `TEXT NOT NULL` | 独立审查模型名称 |
-| `max_turns` | `INTEGER NOT NULL DEFAULT 10 CHECK(max_turns > 0)` | 单会话轮数上限 |
+| `max_turns` | `INTEGER NOT NULL DEFAULT 8 CHECK(max_turns > 0)` | 单会话轮数上限，对齐 HLD 引用的 SRS UC-11 |
 | `max_concurrent_diag` | `INTEGER NOT NULL DEFAULT 3 CHECK(max_concurrent_diag > 0)` | 全局诊断并发上限 |
 | `ssh_timeout_sec` | `INTEGER NOT NULL DEFAULT 30 CHECK(ssh_timeout_sec > 0)` | SSH 超时秒数 |
 | `max_output_bytes` | `INTEGER NOT NULL DEFAULT 65536 CHECK(max_output_bytes > 0)` | 输出长度上限 |
@@ -289,22 +289,25 @@ SQL 定义同时给出类型、默认值与单字段约束；表级外键、组�
 | `fencing_token` | `INTEGER NOT NULL DEFAULT 0 CHECK(fencing_token >= 0)` | 每次抢占递增 |
 | `owner_task_id` | `TEXT REFERENCES outbox_tasks(id)` | 当前锁拥有者任务 |
 | `lease_until` | `INTEGER` | 互斥租约截止时间 |
-| `isolated_execution_id` | `TEXT REFERENCES executions(id)` | 结果未知执行；非空阻止冲突任务，租约失效也不清除 |
+| `isolated_execution_id` | `TEXT REFERENCES executions(id)` | 明确失败或结果未知的执行；非空阻止冲突任务，租约失效也不清除 |
 | `isolation_reason` | `TEXT` | 隔离原因 |
 | `updated_at` | `INTEGER NOT NULL` | 更新时间 |
 
 ### `manual_reviews`
 
-不确定执行的人工核查证据。
+人工修复及失败/不确定执行的核查证据；LLM 降级等没有自动执行记录的事件也可记录。
 
 | 字段 | 类型及约束 | 说明 |
 | --- | --- | --- |
 | `id` | `TEXT NOT NULL PRIMARY KEY` | 核查 ID |
-| `execution_id` | `TEXT NOT NULL REFERENCES executions(id)` | 被核查执行 |
+| `incident_id` | `TEXT NOT NULL REFERENCES incidents(id)` | 被修复或核查的故障事件 |
+| `execution_id` | `TEXT REFERENCES executions(id)` | 被核查执行；纯人工修复为空，非空时必须属于同一事件 |
+| `request_id` | `TEXT NOT NULL UNIQUE` | 人工提交的幂等请求键 |
 | `reviewer_id` | `TEXT NOT NULL REFERENCES users(id)` | 核查管理员 |
 | `remote_ended` | `INTEGER NOT NULL CHECK(remote_ended IN (0,1))` | 是否确认远端结束或未启动 |
 | `probe_id` | `TEXT REFERENCES probe_runs(id)` | 最新有效快照 |
 | `evidence` | `TEXT NOT NULL` | 脱敏核查依据及实际动作 |
+| `repair_steps_json` | `TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(repair_steps_json) AND json_type(repair_steps_json) = 'array')` | 脱敏实际修复步骤；空数组表示没有修复动作，不能仅凭自愈触发蒸馏 |
 | `created_at` | `INTEGER NOT NULL` | 提交时间 |
 
 ### `memories`
@@ -368,8 +371,10 @@ SQL 定义同时给出类型、默认值与单字段约束；表级外键、组�
 2. **故障去重与恢复**：`ux_incidents_unresolved` 保证同节点/基线/规则最多一条未关闭事件。并发插入冲突后读取原事件并更新观测。probe 必须属于相同节点/基线。周期恢复仅关闭允许自愈的事件，作废 Pending 计划、取消诊断/排队任务；Executing 以及仍需异常核查的 Escalated 不得自动关闭。
 3. **驳回与微调**：用 `WHERE id=? AND version=? AND status='Pending'` 条件更新并检查影响行数。驳回、约束、审计和 Replan Outbox 同事务提交。微调先安全审查候选，再在事务中将旧版 Superseded、插入新版及动作、绑定 replaced_by。新版本取该事件最大版本加一，并由唯一约束兜底。每计划至少一条连续编号动作；来源会话、替代计划必须属于同事件。旧版本的内容和动作不可再改。
 4. **批准**：服务端重新验证 Admin 权限、目标节点有效、计划 Pending 且版本匹配、动作完整及适用审查通过；同一事务将计划 Approved、事件 Executing，创建唯一 execution、Execute Outbox 和审计。重复 approval_request_id 返回原结果，但须核对原请求目标/参数相同。禁止根据客户端传入的命令直接执行。SQL 外键不替代上述权限与状态检查。
-5. **执行与隔离**：短事务条件领取任务及节点锁，同时递增 fencing_token；节点 isolated_execution_id 非空时拒绝冲突任务。令牌、任务租约和节点所有者联合校验；SSH 调用在事务外。每条下发前持久化 action_results 的 DispatchIntent，再验证执行权/前提；重启发现无确定结果的意图转 Uncertain，不重发。失败更新执行、事件、剩余 Skipped 和审计，快照失败另记。正常终态仅拥有者释放锁；超时即持久化隔离，过期租约不得清除隔离。纯 SSH 无法由数据库实现远端 fencing，执行端校验能力由后端负责，不能声称数据库提供远端 exactly-once。
-6. **复检与人工核查**：全部命令成功且复检收敛才 Completed/Resolved，并原子写 Distill Outbox；有效观测仍漂移为 VerificationFailed/Escalated；采集失败为 VerificationUncertain/Escalated。用户主动重新诊断时用状态/版本条件将 Escalated 转 Open 并写 Diagnose 任务，隔离未解除时不允许执行。Admin 核查远端结束或未启动且有最新有效同节点快照后，记录 manual_reviews、置 UncertainClosed、按快照决定事件状态、解除隔离及审计须同事务完成；不得恢复原队列。
+5. **执行与隔离**：短事务条件领取任务及节点锁，同时递增 fencing_token；节点 isolated_execution_id 非空时拒绝冲突任务。令牌、任务租约和节点所有者联合校验；SSH 调用在事务外。每条下发前持久化 action_results 的 DispatchIntent，再验证执行权/前提；重启发现无确定结果的意图转 Uncertain，不重发。按 HLD §6.2，命令非零退出码（PartialFailed）和超时/失联结果未知均须在同一事务更新执行、事件、剩余 Skipped、节点隔离和审计，快照失败另记。隔离期间不得派发其他诊断或修复任务，允许专用只读人工核查探测。即使命令已确认结束或租约到期，也不能自动解除失败隔离；其他无隔离终态仅由拥有者释放锁。纯 SSH 无法由数据库实现远端 fencing，执行端校验能力由后端负责，不能声称数据库提供远端 exactly-once。
+6. **复检与人工核查**：全部命令成功且复检收敛才 Completed/Resolved，并原子写 Distill Outbox；有效观测仍漂移为 VerificationFailed/Escalated；采集失败为 VerificationUncertain/Escalated。用户主动重新诊断时用状态/版本条件将 Escalated 转 Open 并写 Diagnose 任务，隔离未解除时拒绝该操作。Admin 核查远端结束或未启动且有最新有效同节点/基线快照后，同事务保存 manual_reviews、按快照决定事件状态、条件清除本执行的隔离并写审计；未知执行置 UncertainClosed，明确失败执行保留 PartialFailed，不能抹掉失败结果或恢复原队列。
+
+   **无自动执行的人工修复**：LLM 降级等事件直接以 incident_id 保存 manual_reviews，execution_id 留空，不伪造计划/执行。服务端验证权限、事件版本、同节点/基线的成功最新快照，以及非空 execution_id 的事件归属。尚未确认远端结束或快照不足时只留证据，不关闭事件/解除隔离。确认恢复时，核查记录、事件 Resolved、审计及（有已验证修复步骤时）Distill Outbox 同事务提交；蒸馏幂等键使用 `manual:<review_id>`，任务载荷包含核查 ID，读取实际步骤与证据。重复 request_id 返回原结果并核对参数，事件条件更新防止重复关闭；无修复动作的自愈不蒸馏。人工修复不能绕过该节点其他执行的隔离，需核查对应执行后才能解除。
 7. **记忆三分支**：蒸馏按来源修复标识 dedup，草案不改变已有 Active。确认前检查草案版本、PendingReview、matched_memory_id 属于来源事件会话命中记录、旧记忆仍 Active 且版本与审阅时一致。在一个事务内：无命中则草案 Active；未修改复用则旧 hit_count 加一、刷新验证时间、草案 Discarded；修改则旧记录 Superseded、草案 Active 并绑定 superseded_by。任何条件更新失败整笔回滚。丢弃只改草案。人工编辑导致修复内容改变必须同步维护 is_modified，不能完全信任 LLM 或客户端的布尔值。Active 检索按规范化关键词进行参数化 LIKE/json_each 匹配，规模较小时不引入 FTS 或向量扩展。
 8. **审计与删除**：安全关键修改与审计同事务。保留账号/节点/事件历史，不物理清理有引用数据；未来如需保留期清理，应另行设计迁移和归档策略。审计只追加触发器不涵盖外部文件篡改。
 
@@ -385,6 +390,7 @@ SQL 定义同时给出类型、默认值与单字段约束；表级外键、组�
 | 字段命名与时间 | DB 使用 snake_case、UUID 字符串与 UTC 毫秒；API 可以映射 camelCase/RFC3339，但需统一映射，勿直接暴露 GORM 模型。 |
 | 凭据与节点 | 凭据接口只收写入秘密，不回传 ciphertext/password_hash；节点注册需校验/确认 SSH 主机指纹。凭据删除、节点移除必须与历史保留约定一致。 |
 | 查询与操作 | 返回逐步执行结果、复检差异和人工核查证据；展示队列阶段/调度待注册/节点隔离状态。解除隔离需 Admin、远端结束证据和最新快照，不能提供无条件解锁接口。 |
+| 人工修复与失败隔离 | 人工修复提交 incident_id、可选 execution_id、request_id、事件版本、实际步骤与快照引用。非零退出码也需展示隔离并经人工核查解除，不能自动重新诊断。 |
 | YAML 与 JSON | 基线以版本化 YAML 文本入库，表单转换由服务层负责；关键词、步骤、规则等 JSON 在接口中为结构化数组/对象，不要求前端传 JSON 字符串。 |
 
 现有分析图中 `incident.mmd` 的复检失败转 Open、`approval_execution.mmd` 的失败结果 Completed 与本次已确认方案不一致，模型维护成员需同步修正；本 PR 不改其他成员负责的模型或 API 文件。

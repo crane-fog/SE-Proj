@@ -48,7 +48,7 @@ CREATE TABLE llm_policies (
     credential_id TEXT NOT NULL REFERENCES credentials(id),
     diagnosis_model TEXT NOT NULL,
     reviewer_model TEXT NOT NULL,
-    max_turns INTEGER NOT NULL DEFAULT 10 CHECK(max_turns > 0),
+    max_turns INTEGER NOT NULL DEFAULT 8 CHECK(max_turns > 0),
     max_concurrent_diag INTEGER NOT NULL DEFAULT 3 CHECK(max_concurrent_diag > 0),
     ssh_timeout_sec INTEGER NOT NULL DEFAULT 30 CHECK(ssh_timeout_sec > 0),
     max_output_bytes INTEGER NOT NULL DEFAULT 65536 CHECK(max_output_bytes > 0),
@@ -245,14 +245,17 @@ CREATE TABLE node_runtime (
     updated_at INTEGER NOT NULL
 );
 
--- 不确定执行的人工核查证据
+-- 人工修复及失败/不确定执行的核查证据；无自动执行记录时也可记录
 CREATE TABLE manual_reviews (
     id TEXT NOT NULL PRIMARY KEY,
-    execution_id TEXT NOT NULL REFERENCES executions(id),
+    incident_id TEXT NOT NULL REFERENCES incidents(id),
+    execution_id TEXT REFERENCES executions(id),
+    request_id TEXT NOT NULL UNIQUE,
     reviewer_id TEXT NOT NULL REFERENCES users(id),
     remote_ended INTEGER NOT NULL CHECK(remote_ended IN (0,1)),
     probe_id TEXT REFERENCES probe_runs(id),
     evidence TEXT NOT NULL,
+    repair_steps_json TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(repair_steps_json) AND json_type(repair_steps_json) = 'array'),
     created_at INTEGER NOT NULL
 );
 

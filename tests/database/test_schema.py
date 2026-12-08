@@ -81,6 +81,7 @@ class SchemaTests(unittest.TestCase):
         self.assertEqual(1,self.db.execute("SELECT hit_count FROM memories WHERE id='old'").fetchone()[0])
 
     def test_populated_down_and_up(self):
+        self.db.execute("INSERT INTO manual_reviews(id,incident_id,request_id,reviewer_id,remote_ended,probe_id,evidence,repair_steps_json,created_at) VALUES ('review','i','manual-request','u',1,'probe','verified','[\"manual restart\"]',2)")
         self.db.executescript('BEGIN;\n' + DOWN + '\nCOMMIT;')
         self.assertEqual([], self.db.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall())
         self.db.executescript('BEGIN;\n' + UP + '\nCOMMIT;')
@@ -95,6 +96,33 @@ class SchemaTests(unittest.TestCase):
         self.db.execute("UPDATE incidents SET status='Escalated' WHERE id='i'")
         self.db.execute('COMMIT')
         self.assertEqual(('VerificationFailed','Escalated'), self.db.execute("SELECT e.phase,i.status FROM executions e JOIN plans p ON p.id=e.plan_id JOIN incidents i ON i.id=p.incident_id").fetchone())
+
+    def test_policy_default_matches_srs(self):
+        self.db.execute("INSERT INTO credentials VALUES ('llm','LLM',X'01',1,1,1)")
+        self.db.execute("INSERT INTO llm_policies(id,endpoint_url,credential_id,diagnosis_model,reviewer_model,updated_by,updated_at) VALUES (1,'https://example.invalid','llm','diag','review','u',1)")
+        self.assertEqual(8,self.db.execute('SELECT max_turns FROM llm_policies').fetchone()[0])
+
+    def test_manual_repair_without_execution_and_idempotency(self):
+        insert = "INSERT INTO manual_reviews(id,incident_id,request_id,reviewer_id,remote_ended,probe_id,evidence,repair_steps_json,created_at) VALUES ('review','i','manual-request','u',1,'probe','verified','[\"manual restart\"]',2)"
+        self.db.execute(insert)
+        self.assertIsNone(self.db.execute("SELECT execution_id FROM manual_reviews WHERE id='review'").fetchone()[0])
+        self.rejected(insert.replace("'review'", "'review2'"))
+        self.rejected(insert.replace("'review'", "'review3'").replace("'manual-request'", "'request3'").replace("'i'", "'missing'"))
+        self.rejected("UPDATE manual_reviews SET repair_steps_json='{}'")
+
+    def test_known_failure_remains_isolated_until_manual_review(self):
+        self.db.execute('BEGIN')
+        self.db.execute("UPDATE executions SET phase='PartialFailed',finished_at=2 WHERE id='e'")
+        self.db.execute("UPDATE incidents SET status='Escalated' WHERE id='i'")
+        self.db.execute("INSERT INTO node_runtime VALUES ('n',1,NULL,1,'e','NonZeroExit',2)")
+        self.db.execute('COMMIT')
+        changed = self.db.execute("UPDATE node_runtime SET owner_task_id=NULL WHERE node_id='n' AND lease_until < 3 AND isolated_execution_id IS NULL").rowcount
+        self.assertEqual(0,changed)
+        self.db.execute('BEGIN')
+        self.db.execute("INSERT INTO manual_reviews(id,incident_id,execution_id,request_id,reviewer_id,remote_ended,probe_id,evidence,created_at) VALUES ('review','i','e','review-request','u',1,'probe','remote ended; still drifted',3)")
+        self.db.execute("UPDATE node_runtime SET isolated_execution_id=NULL,isolation_reason=NULL,lease_until=NULL WHERE node_id='n' AND isolated_execution_id='e'")
+        self.db.execute('COMMIT')
+        self.assertEqual('PartialFailed',self.db.execute("SELECT phase FROM executions WHERE id='e'").fetchone()[0])
 
 if __name__ == '__main__':
     unittest.main()
