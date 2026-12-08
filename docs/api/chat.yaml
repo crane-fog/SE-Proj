@@ -1,0 +1,141 @@
+paths:
+  /api/v1/chat/messages:
+    post:
+      tags:
+        - 排障对话
+      operationId: sendTroubleshootingMessage
+      summary: 提交问题或追问
+      description: Operator、Admin 可用。新问题建会话，追问沿用服务端绑定的上下文和发起人权限。节点与事件同时提供时须匹配。前端提交自然语言；服务端在权限内只读诊断，涉及状态变更时生成待审批计划。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MessageRequest'
+      responses:
+        '200':
+          description: 成功和预期业务错误均通过 code 区分。
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - type: object
+                    required:
+                      - code
+                      - data
+                    properties:
+                      code:
+                        type: integer
+                        const: 200
+                      data:
+                        $ref: '#/components/schemas/ChatAccepted'
+                  - $ref: ./common.yaml#/components/schemas/BusinessError
+  /api/v1/chat/detail:
+    get:
+      tags:
+        - 排障对话
+      operationId: getTroubleshootingChat
+      summary: 查看排障会话和已发布消息
+      description: Operator、Admin 可用。返回有权访问的会话状态、按对话顺序排列的脱敏消息，以及已生成的计划标识。处理中的会话也可查询。
+      parameters:
+        - name: session_id
+          in: query
+          required: true
+          schema:
+            $ref: ./common.yaml#/components/schemas/Uuid
+      responses:
+        '200':
+          description: 成功和预期业务错误均通过 code 区分。
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - type: object
+                    required:
+                      - code
+                      - data
+                    properties:
+                      code:
+                        type: integer
+                        const: 200
+                      data:
+                        $ref: '#/components/schemas/ChatDetail'
+                  - $ref: ./common.yaml#/components/schemas/BusinessError
+components:
+  schemas:
+    ChatStatus:
+      type: string
+      enum:
+        - Queued
+        - Running
+        - Completed
+        - Cancelled
+        - Failed
+    MessageText:
+      type: object
+      required:
+        - message
+      properties:
+        message:
+          type: string
+          pattern: \S
+          description: 用户自然语言问题。
+    MessageRequest:
+      type: object
+      allOf:
+        - $ref: '#/components/schemas/MessageText'
+      properties:
+        session_id:
+          $ref: ./common.yaml#/components/schemas/Uuid
+          description: 追问时引用已有的交互会话。
+        incident_id:
+          $ref: ./common.yaml#/components/schemas/Uuid
+          description: 由故障页发起时关联已有事件。
+        node_id:
+          $ref: ./common.yaml#/components/schemas/Uuid
+          description: 针对特定节点提问时提供。
+      unevaluatedProperties: false
+    ChatMessage:
+      type: object
+      required:
+        - role
+        - text
+      properties:
+        role:
+          type: string
+          enum:
+            - user
+            - assistant
+        text:
+          type: string
+        created_at:
+          $ref: ./common.yaml#/components/schemas/UtcMillis
+    ChatAccepted:
+      type: object
+      required:
+        - session_id
+        - status
+      properties:
+        session_id:
+          $ref: ./common.yaml#/components/schemas/Uuid
+        status:
+          $ref: '#/components/schemas/ChatStatus'
+    ChatDetail:
+      type: object
+      allOf:
+        - $ref: '#/components/schemas/ChatAccepted'
+      required:
+        - messages
+      properties:
+        incident_id:
+          $ref: ./common.yaml#/components/schemas/Uuid
+        node_id:
+          $ref: ./common.yaml#/components/schemas/Uuid
+        messages:
+          type: array
+          items:
+            $ref: '#/components/schemas/ChatMessage'
+        plan_id:
+          $ref: ./common.yaml#/components/schemas/Uuid
+        error_summary:
+          type: string

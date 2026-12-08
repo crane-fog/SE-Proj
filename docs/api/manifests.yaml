@@ -1,0 +1,500 @@
+paths:
+  /api/v1/manifests:
+    get:
+      operationId: listManifests
+      tags:
+      - 基线
+      summary: 列出基线
+      description: 基线管理页供 Operator 或 Admin 读取，可按节点筛选。
+      parameters:
+      - name: node_id
+        in: query
+        required: false
+        schema:
+          $ref: ./common.yaml#/components/schemas/Uuid
+      responses:
+        '200':
+          description: 操作结果或业务拒绝。未登录及越权访问返回业务码 403。
+          content:
+            application/json:
+              schema:
+                oneOf:
+                - type: object
+                  required:
+                  - code
+                  - data
+                  properties:
+                    code:
+                      type: integer
+                      const: 200
+                    data:
+                      type: object
+                      required:
+                      - items
+                      properties:
+                        items:
+                          type: array
+                          items:
+                            $ref: '#/components/schemas/ManifestSummary'
+                - $ref: ./common.yaml#/components/schemas/BusinessError
+  /api/v1/manifests/detail:
+    get:
+      operationId: getManifest
+      tags:
+      - 基线
+      summary: 读取当前基线及 YAML
+      description: 供 Operator 或 Admin 读取当前版本的完整内容与调度状态。
+      parameters:
+      - name: manifest_id
+        in: query
+        required: true
+        schema:
+          $ref: ./common.yaml#/components/schemas/Uuid
+      responses:
+        '200':
+          description: 操作结果或业务拒绝。未登录及越权访问返回业务码 403。
+          content:
+            application/json:
+              schema:
+                oneOf:
+                - type: object
+                  required:
+                  - code
+                  - data
+                  properties:
+                    code:
+                      type: integer
+                      const: 200
+                    data:
+                      $ref: '#/components/schemas/ManifestDetail'
+                - $ref: ./common.yaml#/components/schemas/BusinessError
+  /api/v1/manifests/validate:
+    post:
+      operationId: validateManifest
+      tags:
+      - 基线
+      summary: 校验编辑器或表单提交的基线
+      description: Operator 或 Admin 可在保存前验证语法与 Schema。返回的字段路径与行号可供编辑器定位错误。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ValidateManifestRequest'
+      responses:
+        '200':
+          description: 操作结果或业务拒绝。未登录及越权访问返回业务码 403。
+          content:
+            application/json:
+              schema:
+                oneOf:
+                - type: object
+                  required:
+                  - code
+                  - data
+                  properties:
+                    code:
+                      type: integer
+                      const: 200
+                    data:
+                      $ref: '#/components/schemas/ValidateManifestResult'
+                - $ref: '#/components/schemas/ManifestError'
+  /api/v1/manifests/save:
+    post:
+      operationId: saveManifestDraft
+      tags:
+      - 基线
+      summary: 新建或保存草稿
+      description: Operator 或 Admin 保存校验通过的草稿；修改已有草稿时须核对版本。保存后返回稳定基线标识及内容版本。仅保存草稿不会启动周期探测。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SaveDraftRequest'
+      responses:
+        '200':
+          description: 操作结果或业务拒绝。未登录及越权访问返回业务码 403。
+          content:
+            application/json:
+              schema:
+                oneOf:
+                - type: object
+                  required:
+                  - code
+                  - data
+                  properties:
+                    code:
+                      type: integer
+                      const: 200
+                    data:
+                      $ref: '#/components/schemas/ManifestDetail'
+                - $ref: '#/components/schemas/ManifestError'
+  /api/v1/manifests/dry-run:
+    post:
+      operationId: dryRunManifest
+      tags:
+      - 基线
+      summary: 立即试运行指定草稿版本
+      description: Operator 或 Admin 针对已保存的草稿版本发起即时只读探测。对尚有编辑内容的表单，“试运行”先保存草稿获得版本，再发起探测。成功采集到漂移也能返回有效报告；采集失败或超时的报告不能激活。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DryRunRequest'
+      responses:
+        '200':
+          description: 操作结果或业务拒绝。未登录及越权访问返回业务码 403。
+          content:
+            application/json:
+              schema:
+                oneOf:
+                - type: object
+                  required:
+                  - code
+                  - data
+                  properties:
+                    code:
+                      type: integer
+                      const: 200
+                    data:
+                      $ref: '#/components/schemas/DryRunReport'
+                - $ref: ./common.yaml#/components/schemas/BusinessError
+  /api/v1/manifests/dry-run/result:
+    get:
+      operationId: getManifestDryRun
+      tags:
+      - 基线
+      summary: 读取试运行报告
+      description: Operator 或 Admin 查看该次探测绑定的节点、基线版本、观测差异和报告有效期。
+      parameters:
+      - name: probe_id
+        in: query
+        required: true
+        schema:
+          $ref: ./common.yaml#/components/schemas/Uuid
+      responses:
+        '200':
+          description: 操作结果或业务拒绝。未登录及越权访问返回业务码 403。
+          content:
+            application/json:
+              schema:
+                oneOf:
+                - type: object
+                  required:
+                  - code
+                  - data
+                  properties:
+                    code:
+                      type: integer
+                      const: 200
+                    data:
+                      $ref: '#/components/schemas/DryRunReport'
+                - $ref: ./common.yaml#/components/schemas/BusinessError
+  /api/v1/manifests/activate:
+    post:
+      operationId: activateManifest
+      tags:
+      - 基线
+      summary: 用有效试运行报告激活基线
+      description: Operator 或 Admin 提交当前版本和同一节点、同一版本下已完整成功且在有效期内的试运行引用。单事务登记激活及调度任务。同一 request_id 同参重试返回原受理结果，参数变化或原报告失效时返回业务错误。持久化后可能仍待注册，只有调度
+        Ready 后才显示已激活。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ActivateManifestRequest'
+      responses:
+        '200':
+          description: 操作结果或业务拒绝。未登录及越权访问返回业务码 403。
+          content:
+            application/json:
+              schema:
+                oneOf:
+                - type: object
+                  required:
+                  - code
+                  - data
+                  properties:
+                    code:
+                      type: integer
+                      const: 200
+                    data:
+                      $ref: '#/components/schemas/ActivationResult'
+                - $ref: ./common.yaml#/components/schemas/BusinessError
+  /api/v1/manifests/activation:
+    get:
+      operationId: getManifestActivation
+      tags:
+      - 基线
+      summary: 按原请求标识查询激活及调度状态
+      description: 供 Operator 或 Admin 在提交结果未知时按 request_id 查询，或查看调度从 Pending 到 Ready 的进展。注册失败时返回失败说明及当前调度状态。
+      parameters:
+      - name: request_id
+        in: query
+        required: true
+        schema:
+          $ref: ./common.yaml#/components/schemas/Uuid
+      responses:
+        '200':
+          description: 操作结果或业务拒绝。未登录及越权访问返回业务码 403。
+          content:
+            application/json:
+              schema:
+                oneOf:
+                - type: object
+                  required:
+                  - code
+                  - data
+                  properties:
+                    code:
+                      type: integer
+                      const: 200
+                    data:
+                      $ref: '#/components/schemas/ActivationResult'
+                - $ref: ./common.yaml#/components/schemas/BusinessError
+components:
+  schemas:
+    ManifestVersionRef:
+      type: object
+      required:
+      - manifest_id
+      - version
+      properties:
+        manifest_id:
+          $ref: ./common.yaml#/components/schemas/Uuid
+        version:
+          $ref: ./common.yaml#/components/schemas/Version
+    ManifestInput:
+      type: object
+      required:
+      - node_id
+      - name
+      - interval_sec
+      properties:
+        node_id:
+          $ref: ./common.yaml#/components/schemas/Uuid
+        name:
+          type: string
+          minLength: 1
+        interval_sec:
+          type: integer
+          minimum: 1
+        ops_intent:
+          type: string
+        yaml_content:
+          type: string
+          minLength: 1
+          description: 编辑器提交的完整 YAML 原文。
+        form:
+          type: object
+          minProperties: 1
+          description: 图形表单生成的完整声明式文档，以 JSON 对象表示。字段与 YAML 的映射键、数组及值类型一一对应，由服务端转换成 YAML 并执行同一套规则校验。
+      oneOf:
+      - required:
+        - yaml_content
+      - required:
+        - form
+    SaveDraftRequest:
+      description: 初次保存由服务端分配标识和版本，编辑时提交已读取的 manifest_id、version。更换目标节点须创建新基线。
+      allOf:
+      - $ref: '#/components/schemas/ManifestInput'
+      oneOf:
+      - not:
+          anyOf:
+          - required:
+            - manifest_id
+          - required:
+            - version
+      - $ref: '#/components/schemas/ManifestVersionRef'
+      unevaluatedProperties: false
+    ValidateManifestRequest:
+      allOf:
+      - $ref: '#/components/schemas/ManifestInput'
+      unevaluatedProperties: false
+    ManifestSummary:
+      allOf:
+      - $ref: '#/components/schemas/ManifestVersionRef'
+      - type: object
+        required:
+        - node_id
+        - name
+        - status
+        - schedule_status
+        properties:
+          node_id:
+            $ref: ./common.yaml#/components/schemas/Uuid
+          name:
+            type: string
+          status:
+            type: string
+            enum:
+            - Draft
+            - Active
+            - Suspended
+            - Deleted
+          schedule_status:
+            type: string
+            enum:
+            - Pending
+            - Ready
+            - Failed
+            - Stopped
+          schedule_error:
+            type: string
+            description: 调度注册异常时返回脱敏说明。
+    ManifestDetail:
+      allOf:
+      - $ref: '#/components/schemas/ManifestSummary'
+      - type: object
+        required:
+        - yaml_content
+        - ops_intent
+        - interval_sec
+        properties:
+          yaml_content:
+            type: string
+          interval_sec:
+            type: integer
+            minimum: 1
+          ops_intent:
+            type: string
+    ManifestError:
+      allOf:
+      - $ref: ./common.yaml#/components/schemas/BusinessError
+      - type: object
+        properties:
+          data:
+            type: object
+            description: YAML 语法、字段或表单校验失败时返回 issues；鉴权与状态冲突沿用公共错误结构。
+            properties:
+              issues:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ValidationIssue'
+                minItems: 1
+    ValidationIssue:
+      type: object
+      required:
+      - message
+      properties:
+        line:
+          type: integer
+          minimum: 1
+          description: 可定位到 YAML 文本时提供从 1 开始的行号。
+        field:
+          type: string
+          description: 可定位到规则或表单字段时提供字段路径。
+        message:
+          type: string
+          minLength: 1
+          description: 具体错误说明。
+      anyOf:
+      - required:
+        - line
+      - required:
+        - field
+    ValidateManifestResult:
+      type: object
+      required:
+      - yaml_content
+      properties:
+        yaml_content:
+          type: string
+          description: 校验通过的 YAML 原文，表单提交时返回服务端转换生成的文本。
+    DryRunRequest:
+      allOf:
+      - $ref: '#/components/schemas/ManifestVersionRef'
+      unevaluatedProperties: false
+    RuleObservation:
+      type: object
+      required:
+      - rule_key
+      - expected
+      - actual
+      - drifted
+      properties:
+        rule_key:
+          type: string
+          minLength: 1
+        expected:
+          description: 基线期望值，保留规则定义的 JSON 类型。
+        actual:
+          description: 探针有效采集的实际值，保留规则定义的 JSON 类型。
+        drifted:
+          type: boolean
+    DryRunReport:
+      allOf:
+      - $ref: '#/components/schemas/ManifestVersionRef'
+      - type: object
+        required:
+        - probe_id
+        - node_id
+        - finished_at
+        - observations
+        properties:
+          probe_id:
+            $ref: ./common.yaml#/components/schemas/Uuid
+          node_id:
+            $ref: ./common.yaml#/components/schemas/Uuid
+          finished_at:
+            $ref: ./common.yaml#/components/schemas/UtcMillis
+          observations:
+            type: array
+            items:
+              $ref: '#/components/schemas/RuleObservation'
+      oneOf:
+      - type: object
+        required:
+        - status
+        - valid_until
+        - is_converged
+        properties:
+          status:
+            const: Succeeded
+            type: string
+          valid_until:
+            $ref: ./common.yaml#/components/schemas/UtcMillis
+          is_converged:
+            type: boolean
+      - type: object
+        required:
+        - status
+        - error
+        properties:
+          status:
+            type: string
+            enum:
+            - Failed
+            - Timeout
+          error:
+            type: string
+            minLength: 1
+            description: 脱敏的采集失败原因，指出失败项或缺失项。
+    ActivateManifestRequest:
+      allOf:
+      - $ref: '#/components/schemas/ManifestVersionRef'
+      - type: object
+        required:
+        - request_id
+        - probe_id
+        properties:
+          request_id:
+            $ref: ./common.yaml#/components/schemas/Uuid
+          probe_id:
+            $ref: ./common.yaml#/components/schemas/Uuid
+      unevaluatedProperties: false
+    ActivationResult:
+      allOf:
+      - $ref: '#/components/schemas/ManifestSummary'
+      - type: object
+        required:
+        - request_id
+        - probe_id
+        properties:
+          request_id:
+            $ref: ./common.yaml#/components/schemas/Uuid
+          probe_id:
+            $ref: ./common.yaml#/components/schemas/Uuid
