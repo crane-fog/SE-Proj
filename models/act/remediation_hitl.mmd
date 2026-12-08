@@ -25,11 +25,11 @@ flowchart TD
         S2["审查拒绝或超时：不替代旧版<br/>展示拒绝原因；不得绕过审查执行"]
         C2["单事务重新校验 Admin 权限、Pending 及版本<br/>创建新版 Pending，旧版置 Superseded 并绑定 replacedBy<br/>记录人工修改标记（对应状态图 isModified=true）及审计"]
         S3{"替代事务成功？"}
-        C5["单事务校验 Admin 权限、有效 Pending 及目标版本<br/>绑定不可变命令与资源，置 Approved / Queued<br/>写审批审计及唯一 executionId 的执行任务 Outbox"]
+        C5["单事务校验 Admin 权限、有效 Pending 及目标版本<br/>绑定不可变命令与目标节点，置 Approved / Queued<br/>写审批审计及唯一 executionId 的执行任务 Outbox"]
         C3{"审批事务成功？"}
         C4["拒绝无权限、过时或竞争失败的请求<br/>事务失败不留下部分状态；提交结果未知先查询原请求"]
-        Q1["可靠投递任务，按 executionId 去重消费<br/>原子抢占执行权及全部目标资源互斥锁"]
-        Q2{"获取执行权及资源锁？"}
+        Q1["可靠投递任务，按 executionId 去重消费<br/>原子抢占执行权及单节点互斥锁"]
+        Q2{"获取执行权及节点锁？"}
         Q3["保持 Queued，等待有界退避重调度<br/>重复投递不启动另一执行者"]
         Q4["排队超过截止时间：PreCheckAborted<br/>记录 QueueExpired，事件置 Escalated"]
         P1["进入 PreChecking，绑定前提状态版本"]
@@ -43,7 +43,7 @@ flowchart TD
         C10["去重校验结果及当前序号，脱敏持久化成功输出"]
         C11{"所有命令均成功？"}
         C12["PartialFailed：保存失败结果、脱敏输出及审计<br/>Fail-Fast，后续标 Skipped，不自动重试或回滚<br/>事件置 Escalated，再尝试只读快照，失败单独记录"]
-        C13["TimeoutUncertain：持久化未知结果、审计及资源隔离<br/>停止队列，禁止自动重发，事件置 Escalated<br/>包括 SSH 超时、断连、执行权丢失及重启后下发结果未知"]
+        C13["TimeoutUncertain：持久化未知结果、审计及节点隔离<br/>停止队列，禁止自动重发，事件置 Escalated<br/>包括 SSH 超时、断连、执行权丢失及重启后下发结果未知"]
         M1["进入 ManualReview，创建人工核查任务<br/>尝试只读快照，失败不影响隔离与审计<br/>阻止冲突计划执行，租约到期不得自动解除隔离"]
         M2{"确认远端已结束或未启动<br/>且有最新有效快照？"}
         M3["UncertainClosed：记录证据并解除隔离<br/>满足基线置 Resolved，否则维持 Escalated<br/>不恢复原队列；继续修复须新版本重新审批"]
@@ -52,7 +52,7 @@ flowchart TD
         C15["Completed，保存验证证据，事件置 Resolved<br/>可靠触发 UC-17，按本次修复标识去重生成 Pending Review 草案<br/>人工确认前不参与检索；蒸馏失败不撤销修复成功"]
         C16["VerificationFailed，保存差异，事件置 Escalated<br/>提示重新诊断或人工修复"]
         V2["VerificationUncertain，记录超时、失联或采集失败<br/>事件置 Escalated，不宣告收敛，不蒸馏"]
-        F1["持久化终态及审计，释放本执行的执行权和资源锁<br/>仅用于未下发或已确认命令结束的路径"]
+        F1["持久化终态及审计，释放本执行的执行权和单节点互斥锁<br/>仅用于未下发或已确认命令结束的路径"]
         EndDone(["本次处理结束"])
     end
 
@@ -76,7 +76,7 @@ flowchart TD
     H2 -- "批准执行" --> H5 --> C5 --> C3
     C3 -- "失败或提交结果未知" --> C4 --> H6 --> EndDone
     C3 -- "已确认成功" --> Q1 --> Q2
-    Q2 -- "资源冲突，未过截止时间" --> Q3 --> Q1
+    Q2 -- "节点锁冲突，未过截止时间" --> Q3 --> Q1
     Q2 -- "重复任务，已由其他执行者处理" --> EndDone
     Q2 -- "超过截止时间且尚未开始" --> Q4 --> F1
     Q2 -- "成功，当前执行者独占" --> P1 --> N1 --> C6

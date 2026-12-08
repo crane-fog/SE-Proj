@@ -63,7 +63,7 @@ sequenceDiagram
     Distill->>DB: 查询 Active MemoryRecord 或更新修复模板及归档状态
     DB-->>Distill: 返回最新 Active 记忆列表
     Distill-->>Op: 返回检索或维护结果
-    Vw->>Distill: 只读查阅长期记忆库（写操作接口返回 HTTP 403）
+    Vw->>Distill: 只读查阅长期记忆库
     Distill->>DB: 仅查询 Active MemoryRecord
     DB-->>Distill: 返回 Active 记忆列表
     Distill-->>Vw: 返回 Active 记忆只读视图

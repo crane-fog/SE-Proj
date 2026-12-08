@@ -97,6 +97,7 @@ classDiagram
     namespace SecurityPolicy {
         class LLMConfigPolicy {
             +String endpointUrl
+            +String credentialId
             +String diagnosisModel
             +String reviewerModel
             +int maxTurns
@@ -266,7 +267,7 @@ classDiagram
     %% ============================================================
     %% 包二内部及底层依赖（SecurityPolicy -> InfraGovernance）
     %% ============================================================
-    LLMConfigPolicy "0..1" *-- "1" EncryptedCredential : 持有 API Key {xor}
+    LLMConfigPolicy "0..1" --> "1" EncryptedCredential : 按 credentialId 引用 API Key {xor}
     CommandSecurityGate "1" --> "0..*" SecurityDecision : 输出分级判定
     CommandSecurityGate ..> LLMConfigPolicy : 读取审查策略
     SecretRedactor ..> LLMConfigPolicy : 加载自定义脱敏规则
