@@ -1,0 +1,30 @@
+openapi: 3.2.1
+info:
+    title: 运维 Agent 前后端 API
+    version: 1.2.0
+    description: ""
+
+servers:
+    - url: http://localhost:8080
+      description: 本地环境
+
+paths:
+    /example:
+        get:
+            summary: 示例接口，实际撰写时替换掉
+            parameters: []
+            responses:
+                "200":
+                    description: 成功
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/Example"
+
+components:
+    schemas:
+        Example:
+            type: object
+            properties:
+                id:
+                    type: string
