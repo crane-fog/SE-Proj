@@ -1,0 +1,203 @@
+paths:
+  /api/v1/members:
+    get:
+      operationId: listMembers
+      tags:
+        - 成员
+      summary: 查询成员账号
+      description: 仅 Admin 可操作。列出活动及已停用的成员。
+      parameters:
+        - in: query
+          name: user_id
+          description: 按原始 UUID 筛选。
+          schema:
+            $ref: ./common.yaml#/components/schemas/Uuid
+      responses:
+        '200':
+          description: 查询成员账号。未登录或无权访问时业务码为 403。
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - type: object
+                    required:
+                      - code
+                      - data
+                    properties:
+                      code:
+                        type: integer
+                        const: 200
+                      data:
+                        type: object
+                        required:
+                          - items
+                        properties:
+                          items:
+                            type: array
+                            items:
+                              $ref: '#/components/schemas/Member'
+                        additionalProperties: false
+                  - $ref: ./common.yaml#/components/schemas/BusinessError
+    post:
+      operationId: createMember
+      tags:
+        - 成员
+      summary: 创建成员并分配角色
+      description: 仅 Admin 可操作。服务端保存密码哈希，返回账号信息。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateMember'
+      responses:
+        '200':
+          description: 创建成员并分配角色。未登录或无权访问时业务码为 403。
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - type: object
+                    required:
+                      - code
+                      - data
+                    properties:
+                      code:
+                        type: integer
+                        const: 200
+                      data:
+                        $ref: '#/components/schemas/Member'
+                  - $ref: ./common.yaml#/components/schemas/BusinessError
+  /api/v1/members/role:
+    post:
+      operationId: setMemberRole
+      tags:
+        - 成员
+      summary: 调整成员角色
+      description: 仅 Admin 可操作。提交目标账号及新角色，返回更新后的账号。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SetMemberRole'
+      responses:
+        '200':
+          description: 调整成员角色。未登录或无权访问时业务码为 403。
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - type: object
+                    required:
+                      - code
+                      - data
+                    properties:
+                      code:
+                        type: integer
+                        const: 200
+                      data:
+                        $ref: '#/components/schemas/Member'
+                  - $ref: ./common.yaml#/components/schemas/BusinessError
+  /api/v1/members/disable:
+    post:
+      operationId: disableMember
+      tags:
+        - 成员
+      summary: 停用成员账号
+      description: 仅 Admin 可操作。停用后拒绝以该账号访问受保护资源，保留历史关联。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: '#/components/schemas/MemberRef'
+              unevaluatedProperties: false
+      responses:
+        '200':
+          description: 停用成员账号。未登录或无权访问时业务码为 403。
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - type: object
+                    required:
+                      - code
+                      - data
+                    properties:
+                      code:
+                        type: integer
+                        const: 200
+                      data:
+                        $ref: '#/components/schemas/Member'
+                  - $ref: ./common.yaml#/components/schemas/BusinessError
+components:
+  schemas:
+    MemberRef:
+      type: object
+      required:
+        - user_id
+      properties:
+        user_id:
+          $ref: ./common.yaml#/components/schemas/Uuid
+    Role:
+      type: string
+      enum:
+        - Admin
+        - Operator
+        - Viewer
+    CreateMember:
+      type: object
+      required:
+        - username
+        - password
+        - role
+      properties:
+        username:
+          type: string
+          minLength: 1
+        password:
+          type: string
+          minLength: 1
+          writeOnly: true
+          format: password
+        role:
+          $ref: '#/components/schemas/Role'
+      additionalProperties: false
+    SetMemberRole:
+      type: object
+      allOf:
+        - $ref: '#/components/schemas/MemberRef'
+      properties:
+        role:
+          $ref: '#/components/schemas/Role'
+      required:
+        - role
+      unevaluatedProperties: false
+    Member:
+      type: object
+      allOf:
+        - $ref: '#/components/schemas/MemberRef'
+      properties:
+        username:
+          type: string
+          minLength: 1
+        role:
+          $ref: '#/components/schemas/Role'
+        status:
+          type: string
+          enum:
+            - Active
+            - Disabled
+        created_at:
+          $ref: ./common.yaml#/components/schemas/UtcMillis
+        updated_at:
+          $ref: ./common.yaml#/components/schemas/UtcMillis
+      required:
+        - username
+        - role
+        - status
+        - created_at
+        - updated_at
+      unevaluatedProperties: false

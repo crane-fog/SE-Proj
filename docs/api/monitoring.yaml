@@ -1,0 +1,15 @@
+paths:
+  /metrics:
+    get:
+      operationId: getMetrics
+      security: []
+      tags: [监控]
+      summary: 供 Prometheus 抓取控制面指标
+      description: Prometheus 独立于 Web 登录会话抓取指标。指标涵盖节点健康状态、探测耗时、漂移次数、待审批事件数及模型调用耗时。
+      responses:
+        '200':
+          description: OpenMetrics 文本
+          content:
+            application/openmetrics-text:
+              schema:
+                type: string
