@@ -111,6 +111,7 @@ classDiagram
             +List staticDestructiveRules
             +bool failClosedEnabled
             +evaluateDynamicCommand(cmd) SecurityDecision
+            +evaluatePlanStaticSafety(commands) List
             +matchStaticDestructive(cmd) bool
             +invokeReviewerAgent(cmd) SecurityDecision
         }
@@ -165,23 +166,25 @@ classDiagram
         class DiagnosisSession {
             +String sessionId
             +SessionMode mode
+            +SessionStatus status
             +String initiatedBy
             +int turnCount
             +int maxTurns
             +String rootCauseSummary
-            +assembleContext(memories) Context
+            +assembleContext() Context
             +runNextTurn() DiagnosticStep
-            +submitPlan(plan) RemediationPlan
+            +submitPlan(rootCause, actions) RemediationPlan
+            +resumeWithRejection(constraint) void
             +abortOnLimit() void
         }
 
         class DiagnosticStep {
             +int stepNo
-            +String hypothesis
-            +String candidateCommand
-            +String redactedOutput
-            +attachRedactedOutput(text) void
-            +recordRejection(reason) void
+            +String thought
+            +String completion
+            +List toolCalls
+            +String redactedObservation
+            +attachRedactedObservation(obs) void
         }
 
         class RemediationPlan {
@@ -217,7 +220,7 @@ classDiagram
         class RemediationExecutor {
             +approveAndLock(plan, ver, admin) bool
             +revisePlan(plan, actions, admin) RemediationPlan
-            +rejectAndReplan(plan, constraint) RemediationPlan
+            +rejectAndReplan(plan, constraint) void
             +runPreCheck(incident, node) DriftProbeResult
             +executeOrderedActions(plan, node) void
             +verifyConvergence(incident, node) DriftProbeResult
@@ -244,13 +247,13 @@ classDiagram
             +incrementHit() void
             +supersedeWith(newRec) void
             +archive() void
+            +searchActiveMemories(keywords, count)$ List
         }
 
         class MemoryDistiller {
             +distillFromIncident(incident) MemoryRecord
-            +commitThreeBranchTx(draft, operator) void
+            +commitMemory(draft, operator, supersedeTarget) void
             +discardDraft(draft, operator) void
-            +searchActiveMemories(keywords, count) List
         }
     }
 
@@ -278,12 +281,13 @@ classDiagram
     %% ============================================================
     ReconciliationScheduler "1" --> "0..*" Incident : 去重与并发调度
     Incident "1" *-- "0..*" RemediationPlan : 版本化修复计划
-    DiagnosisSession "0..*" --> "0..1" Incident : 诊断关联事件
+    DiagnosisSession "0..*" --> "1" Incident : 诊断关联事件
     DiagnosisSession "1" *-- "0..*" DiagnosticStep : 记录推理轨迹
     DiagnosisSession "1" --> "0..*" RemediationPlan : 提交修复计划
     RemediationPlan "1" *-- "1..*" RemediationAction : 包含有序步骤
     RemediationPlan "0..1" --> "0..1" RemediationPlan : supersededBy
     RemediationExecutor ..> RemediationPlan : 审批校验与执行闭环
+    RemediationExecutor ..> DiagnosisSession : 驳回后唤醒原会话
 
     %% ============================================================
     %% 包三向下核心依赖（省略可传递与横切重复虚线，详见证顺序图）
@@ -292,18 +296,18 @@ classDiagram
     ReconciliationScheduler ..> MetricsAlertBridge : 刷新监控指标
     Incident "0..*" --> "1" ManagedNode : targetNode
     Incident "0..1" --> "0..*" DriftProbeResult : 记录观测快照
-    DiagnosisSession ..> CommandSecurityGate : 动态命令审查
+    DiagnosisSession ..> CommandSecurityGate : 动态命令与计划静态审查
     DiagnosisSession ..> SecretRedactor : 观测输出脱敏
-    DiagnosticStep "0..1" --> "0..1" SecurityDecision : 关联审查判定
+    DiagnosticStep "0..1" --> "0..*" SecurityDecision : 关联审查判定
     RemediationExecutor ..> CommandSecurityGate : 微调命令审查
     RemediationExecutor ..> AuditLog : 审批与中止审计
 
     %% ============================================================
     %% 包四内部及跨包结构（AdaptiveMemory）
     %% ============================================================
-    MemoryDistiller "1" --> "0..*" MemoryRecord : 蒸馏与三分支事务
+    MemoryDistiller "1" --> "0..*" MemoryRecord : 蒸馏与提交记忆
     MemoryDistiller ..> Incident : 提取已解决轨迹
     MemoryDistiller ..> SecretRedactor : 蒸馏二次脱敏
-    DiagnosisSession "0..*" --> "0..*" MemoryRecord : 检索 Active 记忆
-    MemoryRecord "0..*" --> "0..1" MemoryRecord : matchedMemory
+    DiagnosisSession "0..*" --> "0..*" MemoryRecord : 按需检索并引用 Active 记忆
+    MemoryRecord "0..*" --> "0..*" MemoryRecord : referencedMemories
     MemoryRecord "0..1" --> "0..1" MemoryRecord : supersededBy
