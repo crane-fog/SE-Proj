@@ -111,7 +111,7 @@ classDiagram
             +List staticDestructiveRules
             +bool failClosedEnabled
             +evaluateDynamicCommand(cmd) SecurityDecision
-            +evaluatePlanStaticSafety(commands) List
+            +evaluatePlanStaticSafety(commands) List~SecurityDecision~
             +matchStaticDestructive(cmd) bool
             +invokeReviewerAgent(cmd) SecurityDecision
         }
@@ -175,6 +175,7 @@ classDiagram
             +runNextTurn() DiagnosticStep
             +submitPlan(rootCause, actions) RemediationPlan
             +resumeWithRejection(constraint) void
+            +completeWithApproval(plan) void
             +abortOnLimit() void
         }
 
@@ -287,7 +288,7 @@ classDiagram
     RemediationPlan "1" *-- "1..*" RemediationAction : 包含有序步骤
     RemediationPlan "0..1" --> "0..1" RemediationPlan : supersededBy
     RemediationExecutor ..> RemediationPlan : 审批校验与执行闭环
-    RemediationExecutor ..> DiagnosisSession : 驳回后唤醒原会话
+    RemediationExecutor ..> DiagnosisSession : 回传审批结果并恢复或结束会话
 
     %% ============================================================
     %% 包三向下核心依赖（省略可传递与横切重复虚线，详见证顺序图）
