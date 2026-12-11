@@ -1,0 +1,27 @@
+paths:
+  /i:
+    get:
+      operationId: redirectIncidentLink
+      tags: [告警导航]
+      summary: 从告警短入口打开故障详情页
+      description: 按故障 UUID 跳转至同源故障详情页。宿主读取详情数据时使用当前会话鉴权。
+      security: []
+      parameters:
+        - name: incident_id
+          in: query
+          required: true
+          description: 原始故障 UUID。
+          schema:
+            $ref: './common.yaml#/components/schemas/Uuid'
+          example: '123e4567-e89b-12d3-a456-426614174000'
+      responses:
+        '302':
+          description: 返回故障详情页的相对地址，目标页读取数据时再校验事件及访问权限。
+          headers:
+            Location:
+              required: true
+              description: 固定为同源 /incidents 页面，查询参数 incident_id 保留请求中的故障 UUID。
+              schema:
+                type: string
+                pattern: '^/incidents\?incident_id=[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$'
+              example: '/incidents?incident_id=123e4567-e89b-12d3-a456-426614174000'

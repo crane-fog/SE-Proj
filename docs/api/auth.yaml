@@ -1,0 +1,104 @@
+paths:
+  /api/v1/session:
+    post:
+      operationId: createSession
+      tags: [认证]
+      summary: 登录并建立宿主会话
+      description: JSB 宿主发送登录请求，接收并保管会话 Cookie，向页面返回登录结果和当前用户信息。
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, password]
+              properties:
+                username:
+                  type: string
+                  minLength: 1
+                password:
+                  type: string
+                  minLength: 1
+                  writeOnly: true
+                  format: password
+      responses:
+        '200':
+          description: 登录成功返回当前用户，凭据无效返回业务码 403。
+          headers:
+            Set-Cookie:
+              description: 登录成功时向宿主签发 session_id，HttpOnly 属性必需。会话凭据只交给宿主的 Cookie 存储。
+              schema:
+                type: string
+              example: 'session_id=opaque-session-value; Path=/api/v1; HttpOnly'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionResult'
+    get:
+      operationId: getCurrentSession
+      tags: [认证]
+      summary: 读取当前用户身份和角色
+      security:
+        - HostSession: []
+      responses:
+        '200':
+          description: 会话有效时返回当前用户，会话缺失或失效时返回业务码 403。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionResult'
+    delete:
+      operationId: deleteCurrentSession
+      tags: [认证]
+      summary: 注销当前会话
+      description: 服务端使当前会话失效，宿主处理服务端发出的 Cookie 清除指令。
+      security:
+        - HostSession: []
+      responses:
+        '200':
+          description: 注销成功返回空数据对象，会话缺失或失效时返回业务码 403。
+          headers:
+            Set-Cookie:
+              description: 注销成功时清除对应作用域的 session_id。
+              schema:
+                type: string
+              example: 'session_id=; Max-Age=0; Path=/api/v1; HttpOnly'
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - type: object
+                    required: [code, data]
+                    properties:
+                      code: { type: integer, const: 200 }
+                      data: { type: object, maxProperties: 0 }
+                  - $ref: '#/components/schemas/SessionDenied'
+components:
+  schemas:
+    SessionUser:
+      type: object
+      required: [user_id, username, role]
+      properties:
+        user_id:
+          $ref: './common.yaml#/components/schemas/Uuid'
+        username:
+          type: string
+        role:
+          type: string
+          enum: [Viewer, Operator, Admin]
+    SessionDenied:
+      type: object
+      required: [code, data]
+      properties:
+        code: { type: integer, const: 403 }
+        data: { type: object }
+    SessionResult:
+      oneOf:
+        - type: object
+          required: [code, data]
+          properties:
+            code: { type: integer, const: 200 }
+            data:
+              $ref: '#/components/schemas/SessionUser'
+        - $ref: '#/components/schemas/SessionDenied'

@@ -1,0 +1,398 @@
+paths:
+  /api/v1/memories:
+    get:
+      tags:
+        - 长期记忆
+      operationId: listActiveMemories
+      summary: 列出或检索 Active 记忆
+      description: Viewer、Operator、Admin 可用。省略关键词时列出有效条目；检索不修改复用次数。
+      parameters:
+        - in: query
+          name: keywords
+          required: false
+          schema:
+            type: array
+            items:
+              type: string
+              minLength: 1
+      responses:
+        '200':
+          description: 业务结果。未登录访问受保护资源或越权时 code 为 403。
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - type: object
+                    required:
+                      - code
+                      - data
+                    properties:
+                      code:
+                        type: integer
+                        const: 200
+                      data:
+                        type: object
+                        required:
+                          - items
+                        properties:
+                          items:
+                            type: array
+                            items:
+                              $ref: '#/components/schemas/ActiveMemory'
+                  - $ref: ./common.yaml#/components/schemas/BusinessError
+  /api/v1/memories/detail:
+    get:
+      tags:
+        - 长期记忆
+      operationId: getActiveMemory
+      summary: 查看 Active 记忆详情
+      description: Viewer、Operator、Admin 可用。草案、被取代及已归档条目不进入该读接口。
+      parameters:
+        - in: query
+          name: memory_id
+          required: true
+          schema:
+            $ref: ./common.yaml#/components/schemas/Uuid
+      responses:
+        '200':
+          description: 业务结果。未登录访问受保护资源或越权时 code 为 403。
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - type: object
+                    required:
+                      - code
+                      - data
+                    properties:
+                      code:
+                        type: integer
+                        const: 200
+                      data:
+                        $ref: '#/components/schemas/ActiveMemory'
+                  - $ref: ./common.yaml#/components/schemas/BusinessError
+  /api/v1/memories/drafts:
+    get:
+      tags:
+        - 长期记忆
+      operationId: listMemoryDrafts
+      summary: 查看待审草案
+      description: Operator、Admin 可用。返回 PendingReview 记忆卡片和可供审阅的关联记忆版本。
+      responses:
+        '200':
+          description: 业务结果。未登录访问受保护资源或越权时 code 为 403。
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - type: object
+                    required:
+                      - code
+                      - data
+                    properties:
+                      code:
+                        type: integer
+                        const: 200
+                      data:
+                        type: object
+                        required:
+                          - items
+                        properties:
+                          items:
+                            type: array
+                            items:
+                              $ref: '#/components/schemas/MemoryDraft'
+                  - $ref: ./common.yaml#/components/schemas/BusinessError
+  /api/v1/memories/confirm:
+    post:
+      tags:
+        - 长期记忆
+      operationId: confirmMemoryDraft
+      summary: 确认草案并提交轻度编辑
+      description: |
+        Operator、Admin 可用。服务端在同一事务中校验所审草案的 memory_id、version 和 PendingReview 状态，并按审阅者的决定写入。已处理的草案拒绝重复确认。
+        省略 decision 或选择 Create 时，草案独立发布为 Active，已有记忆保持不变。
+        选择 Reuse 时，递增所选 Active 记忆的 hit_count、刷新 last_verified_at，并将草案置为 Discarded。
+        选择 Replace 时，将草案发布为新版 Active 记忆，并将所选旧记忆置为 Superseded。
+        Reuse 和 Replace 都须指定已审目标的 ID 和版本。目标版本变更或已非 Active 时返回冲突，供审阅者重新核对或选择独立新增。命中历史记忆和人工微调均不会触发自动替代。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ConfirmDraftRequest'
+      responses:
+        '200':
+          description: 业务结果。未登录访问受保护资源或越权时 code 为 403。
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - type: object
+                    required:
+                      - code
+                      - data
+                    properties:
+                      code:
+                        type: integer
+                        const: 200
+                      data:
+                        $ref: '#/components/schemas/MemoryConfirmation'
+                  - $ref: ./common.yaml#/components/schemas/BusinessError
+  /api/v1/memories/discard:
+    post:
+      tags:
+        - 长期记忆
+      operationId: discardMemoryDraft
+      summary: 丢弃待审草案
+      description: Operator、Admin 可用。条件更新所审 PendingReview 版本为 Discarded，保留故障记录及已有有效记忆。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChangeMemoryRequest'
+      responses:
+        '200':
+          description: 业务结果。未登录访问受保护资源或越权时 code 为 403。
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - type: object
+                    required:
+                      - code
+                      - data
+                    properties:
+                      code:
+                        type: integer
+                        const: 200
+                      data:
+                        type: object
+                        allOf:
+                          - $ref: '#/components/schemas/MemoryStateChange'
+                        properties:
+                          status:
+                            type: string
+                            const: Discarded
+                  - $ref: ./common.yaml#/components/schemas/BusinessError
+  /api/v1/memories/edit:
+    post:
+      tags:
+        - 长期记忆
+      operationId: editActiveMemory
+      summary: 编辑有效记忆的修复模板
+      description: Operator、Admin 可用。校验 Active 条目及所审版本，返回更新后的有效条目和版本。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EditActiveMemoryRequest'
+      responses:
+        '200':
+          description: 业务结果。未登录访问受保护资源或越权时 code 为 403。
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - type: object
+                    required:
+                      - code
+                      - data
+                    properties:
+                      code:
+                        type: integer
+                        const: 200
+                      data:
+                        $ref: '#/components/schemas/ActiveMemory'
+                  - $ref: ./common.yaml#/components/schemas/BusinessError
+  /api/v1/memories/archive:
+    post:
+      tags:
+        - 长期记忆
+      operationId: archiveActiveMemory
+      summary: 归档过时的有效记忆
+      description: Operator、Admin 可用。校验 Active 条目及所审版本，归档后退出日常检索。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChangeMemoryRequest'
+      responses:
+        '200':
+          description: 业务结果。未登录访问受保护资源或越权时 code 为 403。
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - type: object
+                    required:
+                      - code
+                      - data
+                    properties:
+                      code:
+                        type: integer
+                        const: 200
+                      data:
+                        type: object
+                        allOf:
+                          - $ref: '#/components/schemas/MemoryStateChange'
+                        properties:
+                          status:
+                            type: string
+                            const: Archived
+                  - $ref: ./common.yaml#/components/schemas/BusinessError
+components:
+  schemas:
+    MemoryVersion:
+      type: object
+      required:
+        - memory_id
+        - version
+      properties:
+        memory_id:
+          $ref: ./common.yaml#/components/schemas/Uuid
+        version:
+          $ref: ./common.yaml#/components/schemas/Version
+    MemoryContent:
+      type: object
+      allOf:
+        - $ref: '#/components/schemas/MemoryContentFields'
+      required:
+        - symptom_keywords
+        - root_cause
+        - remediation_steps
+        - scope_tags
+    ActiveMemory:
+      type: object
+      allOf:
+        - $ref: '#/components/schemas/MemoryVersion'
+        - $ref: '#/components/schemas/MemoryContent'
+      required:
+        - source_incident_id
+        - status
+        - hit_count
+      properties:
+        source_incident_id:
+          $ref: ./common.yaml#/components/schemas/Uuid
+        status:
+          type: string
+          const: Active
+        hit_count:
+          type: integer
+          minimum: 0
+          description: 经人工确认的复用次数。
+        last_verified_at:
+          $ref: ./common.yaml#/components/schemas/UtcMillis
+          description: 存在最近验证时间时返回。
+    MemoryDraft:
+      type: object
+      allOf:
+        - $ref: '#/components/schemas/MemoryVersion'
+        - $ref: '#/components/schemas/MemoryContent'
+      required:
+        - source_incident_id
+        - status
+      properties:
+        source_incident_id:
+          $ref: ./common.yaml#/components/schemas/Uuid
+        status:
+          type: string
+          const: PendingReview
+        matched_memory_id:
+          $ref: ./common.yaml#/components/schemas/Uuid
+          description: 蒸馏时命中的历史记忆，有命中时返回。
+        review_target:
+          $ref: '#/components/schemas/MemoryVersion'
+          description: 供本次审阅的有效条目。原条目已被替代时，可为服务端确认的同一版本链上的当前 Active 后继；没有有效条目时省略。
+    ConfirmDraftRequest:
+      type: object
+      allOf:
+        - $ref: '#/components/schemas/MemoryVersion'
+        - $ref: '#/components/schemas/MemoryContentFields'
+      properties:
+        decision:
+          type: string
+          enum: [Create, Reuse, Replace]
+          default: Create
+        reviewed_memory_id:
+          $ref: ./common.yaml#/components/schemas/Uuid
+        reviewed_memory_version:
+          $ref: ./common.yaml#/components/schemas/Version
+      if:
+        required: [decision]
+        properties:
+          decision:
+            enum: [Reuse, Replace]
+      then:
+        required: [reviewed_memory_id, reviewed_memory_version]
+      else:
+        properties:
+          reviewed_memory_id: false
+          reviewed_memory_version: false
+      unevaluatedProperties: false
+    MemoryConfirmation:
+      type: object
+      required:
+        - outcome
+        - active
+      properties:
+        outcome:
+          type: string
+          enum:
+            - Created
+            - Reused
+            - Replaced
+        active:
+          $ref: '#/components/schemas/ActiveMemory'
+    MemoryStateChange:
+      type: object
+      allOf:
+        - $ref: '#/components/schemas/MemoryVersion'
+      required:
+        - status
+      properties:
+        status:
+          $ref: ./common.yaml#/components/schemas/MemoryStatus
+    ChangeMemoryRequest:
+      type: object
+      allOf:
+        - $ref: '#/components/schemas/MemoryVersion'
+      unevaluatedProperties: false
+    EditActiveMemoryRequest:
+      type: object
+      allOf:
+        - $ref: '#/components/schemas/MemoryVersion'
+      required:
+        - remediation_steps
+      properties:
+        remediation_steps:
+          type: array
+          items:
+            type: string
+            minLength: 1
+          minItems: 1
+      unevaluatedProperties: false
+    MemoryContentFields:
+      type: object
+      properties:
+        symptom_keywords:
+          type: array
+          items:
+            type: string
+            minLength: 1
+        root_cause:
+          type: string
+          minLength: 1
+        remediation_steps:
+          type: array
+          items:
+            type: string
+            minLength: 1
+        scope_tags:
+          type: array
+          items:
+            type: string
+            minLength: 1

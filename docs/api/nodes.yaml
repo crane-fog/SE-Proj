@@ -1,0 +1,266 @@
+paths:
+  /api/v1/nodes:
+    get:
+      operationId: listManagedNodes
+      tags:
+        - 节点
+      summary: 查询在管节点
+      description: 仅 Admin 可操作。提供节点管理数据，健康看板另按角色读取。
+      parameters:
+        - in: query
+          name: node_id
+          description: 按原始 UUID 筛选。
+          schema:
+            $ref: ./common.yaml#/components/schemas/Uuid
+      responses:
+        '200':
+          description: 查询在管节点。未登录或无权访问时业务码为 403。
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - type: object
+                    required:
+                      - code
+                      - data
+                    properties:
+                      code:
+                        type: integer
+                        const: 200
+                      data:
+                        type: object
+                        required:
+                          - items
+                        properties:
+                          items:
+                            type: array
+                            items:
+                              $ref: '#/components/schemas/ManagedNode'
+                        additionalProperties: false
+                  - $ref: ./common.yaml#/components/schemas/BusinessError
+    post:
+      operationId: registerManagedNode
+      tags:
+        - 节点
+      summary: 注册受管节点
+      description: >-
+        仅 Admin 可操作。首次纳管采用首次信任（TOFU），假定首次连接的网络和目标地址可信。
+        控制面从 SSH 握手中读取主机公钥，计算指纹，并在注册成功时随新 node_id 一并保存。私钥及口令加密存储。
+        此后每次 SSH 握手均须在用户认证和命令执行前比对已保存的指纹。发现不匹配时保留原指纹，将该节点标为离线并中止其全部远程操作。
+        重试或重复注册不能解除阻断或覆盖指纹。Admin 核实节点安全后，须移除旧记录，再通过本接口按首次信任注册，取得新的 node_id。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegisterNode'
+      responses:
+        '200':
+          description: 注册受管节点。未登录或无权访问时业务码为 403。
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - type: object
+                    required:
+                      - code
+                      - data
+                    properties:
+                      code:
+                        type: integer
+                        const: 200
+                      data:
+                        $ref: '#/components/schemas/ManagedNode'
+                  - $ref: ./common.yaml#/components/schemas/BusinessError
+  /api/v1/nodes/test:
+    post:
+      operationId: testManagedNode
+      tags:
+        - 节点
+      summary: 测试节点 SSH 连通性
+      description: >-
+        仅 Admin 可操作。5 秒内报告目标主机名与系统版本，或给出超时、认证失败等原因。
+        指纹不匹配时按无法连接处理，返回 connected=false，reason 提示 SSH 主机指纹变化。
+        已因此阻断的节点直接返回该结果，不再发起 SSH 连接。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: '#/components/schemas/NodeRef'
+              unevaluatedProperties: false
+      responses:
+        '200':
+          description: 测试节点 SSH 连通性。未登录或无权访问时业务码为 403。
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - type: object
+                    required:
+                      - code
+                      - data
+                    properties:
+                      code:
+                        type: integer
+                        const: 200
+                      data:
+                        $ref: '#/components/schemas/ConnectionResult'
+                  - $ref: ./common.yaml#/components/schemas/BusinessError
+  /api/v1/nodes/remove:
+    post:
+      operationId: removeManagedNode
+      tags:
+        - 节点
+      summary: 移除已下线节点
+      description: 仅 Admin 可操作。将节点从在管列表移除，保留既有事件与审计关联。此操作在控制面完成，无需连接 SSH，因此也适用于指纹变化而被阻断的节点。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: '#/components/schemas/NodeRef'
+              unevaluatedProperties: false
+      responses:
+        '200':
+          description: 移除已下线节点。未登录或无权访问时业务码为 403。
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - type: object
+                    required:
+                      - code
+                      - data
+                    properties:
+                      code:
+                        type: integer
+                        const: 200
+                      data:
+                        $ref: '#/components/schemas/RemovalReceipt'
+                  - $ref: ./common.yaml#/components/schemas/BusinessError
+components:
+  schemas:
+    NodeRef:
+      type: object
+      required:
+        - node_id
+      properties:
+        node_id:
+          $ref: ./common.yaml#/components/schemas/Uuid
+    NodeAddress:
+      type: object
+      required:
+        - name
+        - host
+        - ssh_user
+      properties:
+        name:
+          type: string
+          minLength: 1
+        host:
+          type: string
+          minLength: 1
+        port:
+          type: integer
+          minimum: 1
+          maximum: 65535
+          default: 22
+        ssh_user:
+          type: string
+          minLength: 1
+    RegisterNode:
+      type: object
+      allOf:
+        - $ref: '#/components/schemas/NodeAddress'
+      properties:
+        private_key:
+          type: string
+          minLength: 1
+          writeOnly: true
+          format: password
+        passphrase:
+          type: string
+          minLength: 1
+          writeOnly: true
+          format: password
+      required:
+        - private_key
+      unevaluatedProperties: false
+    ManagedNode:
+      type: object
+      allOf:
+        - $ref: '#/components/schemas/NodeRef'
+        - $ref: '#/components/schemas/NodeAddress'
+        - if:
+            properties:
+              host_key_mismatch:
+                const: true
+          then:
+            properties:
+              health_status:
+                const: Offline
+      properties:
+        health_status:
+          type: string
+          enum:
+            - Unknown
+            - Online
+            - Offline
+        host_key_mismatch:
+          type: boolean
+          description: 是否因 SSH 主机指纹变化而持续阻断此节点。为 true 时前端须显示指纹变化告警，并提示联系管理员核实后重新添加。
+        last_probe_at:
+          $ref: ./common.yaml#/components/schemas/UtcMillis
+      required:
+        - port
+        - health_status
+        - host_key_mismatch
+      unevaluatedProperties: false
+    RemovalReceipt:
+      type: object
+      allOf:
+        - $ref: '#/components/schemas/NodeRef'
+      properties:
+        removed_at:
+          $ref: ./common.yaml#/components/schemas/UtcMillis
+      required:
+        - removed_at
+      unevaluatedProperties: false
+    ConnectionResult:
+      oneOf:
+        - type: object
+          allOf:
+            - $ref: '#/components/schemas/NodeRef'
+          properties:
+            connected:
+              type: boolean
+              const: true
+            hostname:
+              type: string
+              minLength: 1
+            os_version:
+              type: string
+              minLength: 1
+          required:
+            - connected
+            - hostname
+            - os_version
+          unevaluatedProperties: false
+        - type: object
+          allOf:
+            - $ref: '#/components/schemas/NodeRef'
+          properties:
+            connected:
+              type: boolean
+              const: false
+            reason:
+              type: string
+              minLength: 1
+              description: 可显示的脱敏失败原因。
+          required:
+            - connected
+            - reason
+          unevaluatedProperties: false

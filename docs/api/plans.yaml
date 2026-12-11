@@ -1,0 +1,244 @@
+paths:
+  /api/v1/plans/detail:
+    get:
+      tags: [修复计划]
+      operationId: getRemediationPlan
+      summary: 查看指定版本的修复计划
+      description: 返回该版本绑定的故障、目标节点及有序动作，以便核对计划内容与当前审批状态。
+      parameters:
+        - in: query
+          name: plan_id
+          required: true
+          schema:
+            $ref: './common.yaml#/components/schemas/Uuid'
+      responses:
+        '200':
+          description: 读取结果。未登录或无权访问时返回业务码 403。
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - allOf:
+                      - $ref: '#/components/schemas/PlanSuccess'
+                      - properties:
+                          data:
+                            $ref: '#/components/schemas/PlanDetail'
+                  - $ref: './common.yaml#/components/schemas/BusinessError'
+
+  /api/v1/plans/approve:
+    post:
+      tags: [修复计划]
+      operationId: approveRemediationPlan
+      summary: Admin 批准所审版本并登记执行任务
+      description: |
+        服务端校验 Admin 权限，在同一事务中校验所审计划仍为 Pending，更新计划和故障状态并写入 Outbox。批准成功后通知原诊断会话结束。
+        同一请求标识与相同参数重试时返回原受理结果及原执行 ID。复用标识但改变参数，或用新标识批准已失效的版本，均返回业务错误。
+        客户端使用执行 ID 查询后台进展。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ApprovePlanRequest'
+      responses:
+        '200':
+          description: 返回受理时的状态或业务错误。未登录或角色不符时业务码为 403。
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - allOf:
+                      - $ref: '#/components/schemas/PlanSuccess'
+                      - properties:
+                          data:
+                            $ref: '#/components/schemas/ApprovalReceipt'
+                  - $ref: './common.yaml#/components/schemas/BusinessError'
+
+  /api/v1/plans/reject:
+    post:
+      tags: [修复计划]
+      operationId: rejectRemediationPlan
+      summary: Operator 或 Admin 附约束驳回计划并请求重新规划
+      description: |
+        服务端将所审 Pending 版本置为 Rejected，记录约束并登记重新规划任务。重规划时以驳回约束唤醒原诊断会话，沿用已有上下文并重置本轮计数。
+        重试时复用同一请求标识及原参数，返回原受理结果。用户可通过故障详情查看后续生成的新计划或重规划失败状态。
+        同键不同参数、所审版本过时均返回业务错误。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RejectPlanRequest'
+      responses:
+        '200':
+          description: 返回驳回并受理重规划时的状态或业务错误。未登录或角色不符时业务码为 403。
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - allOf:
+                      - $ref: '#/components/schemas/PlanSuccess'
+                      - properties:
+                          data:
+                            $ref: '#/components/schemas/RejectionReceipt'
+                  - $ref: './common.yaml#/components/schemas/BusinessError'
+
+  /api/v1/plans/revise:
+    post:
+      tags: [修复计划]
+      operationId: revisePlanParameters
+      summary: Admin 修改当前版本中可调整的参数
+      description: 对改动后的动作重新进行安全审查，通过后原子替代仍为 Pending 的旧版本，返回新版计划供再次审阅和批准。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              allOf:
+                - $ref: '#/components/schemas/PlanVersionRef'
+              required: [changes]
+              properties:
+                changes:
+                  type: array
+                  minItems: 1
+                  items:
+                    type: object
+                    additionalProperties: false
+                    required: [seq_no, parameter, value]
+                    properties:
+                      seq_no: {type: integer, minimum: 1}
+                      parameter: {type: string, minLength: 1, description: 对应动作返回的可修改参数名。}
+                      value: {type: string}
+              unevaluatedProperties: false
+      responses:
+        '200':
+          description: 成功时返回新版计划；审查拒绝或版本已失效时返回业务错误。
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - allOf:
+                      - $ref: '#/components/schemas/PlanSuccess'
+                      - properties:
+                          data:
+                            $ref: '#/components/schemas/PlanDetail'
+                  - $ref: './common.yaml#/components/schemas/BusinessError'
+components:
+  schemas:
+    PlanSuccess:
+      type: object
+      required: [code, data]
+      properties:
+        code:
+          type: integer
+          const: 200
+        data:
+          type: object
+    PlanVersionRef:
+      type: object
+      required: [plan_id, version]
+      properties:
+        plan_id:
+          $ref: './common.yaml#/components/schemas/Uuid'
+        version:
+          $ref: './common.yaml#/components/schemas/Version'
+    PlanRequestId:
+      type: object
+      required: [request_id]
+      properties:
+        request_id:
+          $ref: './common.yaml#/components/schemas/Uuid'
+    ApprovePlanRequest:
+      type: object
+      allOf:
+        - $ref: '#/components/schemas/PlanVersionRef'
+        - $ref: '#/components/schemas/PlanRequestId'
+      unevaluatedProperties: false
+    RejectPlanRequest:
+      type: object
+      allOf:
+        - $ref: '#/components/schemas/PlanVersionRef'
+        - $ref: '#/components/schemas/PlanRequestId'
+      required: [constraint]
+      properties:
+        constraint:
+          type: string
+          pattern: '\S'
+          description: 重新规划时须遵守的约束。
+      unevaluatedProperties: false
+    PlanDetail:
+      type: object
+      allOf:
+        - $ref: '#/components/schemas/PlanVersionRef'
+      required: [incident_id, node_id, status, root_cause, actions]
+      properties:
+        incident_id:
+          $ref: './common.yaml#/components/schemas/Uuid'
+        node_id:
+          $ref: './common.yaml#/components/schemas/Uuid'
+        status:
+          $ref: './common.yaml#/components/schemas/PlanStatus'
+        root_cause:
+          type: string
+          description: 脱敏根因结论。
+        actions:
+          type: array
+          minItems: 1
+          description: 按执行序号升序排列。
+          items:
+            $ref: '#/components/schemas/PlanAction'
+        replaced_by:
+          $ref: './common.yaml#/components/schemas/Uuid'
+          description: 有替代版本时返回该版本的计划 ID。
+        execution_id:
+          $ref: './common.yaml#/components/schemas/Uuid'
+          description: 已登记执行任务时返回。
+    PlanAction:
+      type: object
+      required: [seq_no, description, command, risk_level]
+      properties:
+        editable_parameters:
+          type: object
+          additionalProperties: {type: string}
+          description: 该动作允许微调的参数名及其当前值。空对象或省略表示没有可修改参数。
+        seq_no:
+          type: integer
+          minimum: 1
+        description:
+          type: string
+        command:
+          type: string
+          readOnly: true
+          description: 所审版本中供核对的命令模板，省略凭据明文。
+        risk_level:
+          type: string
+          enum: [READ_ONLY, MUTATING]
+    ApprovalReceipt:
+      type: object
+      allOf:
+        - $ref: '#/components/schemas/PlanVersionRef'
+      required: [execution_id, status, phase, incident_status]
+      properties:
+        execution_id:
+          $ref: './common.yaml#/components/schemas/Uuid'
+        status:
+          type: string
+          const: Approved
+        phase:
+          type: string
+          const: Queued
+        incident_status:
+          type: string
+          const: Executing
+    RejectionReceipt:
+      type: object
+      allOf:
+        - $ref: '#/components/schemas/PlanVersionRef'
+      required: [incident_id, status]
+      properties:
+        incident_id:
+          $ref: './common.yaml#/components/schemas/Uuid'
+        status:
+          type: string
+          const: Rejected

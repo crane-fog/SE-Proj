@@ -1,0 +1,150 @@
+paths:
+  /api/v1/settings/model:
+    get:
+      operationId: getModelSettings
+      tags:
+        - 模型策略
+      summary: 读取模型和自主性策略
+      description: 仅 Admin 可操作。返回当前配置或未配置状态。
+      responses:
+        '200':
+          description: 读取模型和自主性策略。未登录或无权访问时业务码为 403。
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - type: object
+                    required:
+                      - code
+                      - data
+                    properties:
+                      code:
+                        type: integer
+                        const: 200
+                      data:
+                        $ref: '#/components/schemas/ModelSettingsState'
+                  - $ref: ./common.yaml#/components/schemas/BusinessError
+    put:
+      operationId: saveModelSettings
+      tags:
+        - 模型策略
+      summary: 保存模型和自主性策略
+      description: 仅 Admin 可操作。首次配置需提供密钥；更新时须提交所读版本，省略密钥或其他可选设置则沿用原值。首次配置省略可选设置时使用默认值。服务端校验并加密保存，后续诊断使用新配置。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SaveModelSettings'
+      responses:
+        '200':
+          description: 保存模型和自主性策略。未登录或无权访问时业务码为 403。
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - type: object
+                    required:
+                      - code
+                      - data
+                    properties:
+                      code:
+                        type: integer
+                        const: 200
+                      data:
+                        $ref: '#/components/schemas/ConfiguredSettings'
+                  - $ref: ./common.yaml#/components/schemas/BusinessError
+components:
+  schemas:
+    ModelPolicy:
+      type: object
+      required:
+        - endpoint_url
+        - diagnosis_model
+        - reviewer_model
+      properties:
+        endpoint_url:
+          type: string
+          minLength: 1
+          format: uri
+          description: OpenAI 兼容接口地址。
+        diagnosis_model:
+          type: string
+          minLength: 1
+        reviewer_model:
+          type: string
+          minLength: 1
+        max_turns:
+          type: integer
+          minimum: 1
+          default: 8
+        max_concurrent_diag:
+          type: integer
+          minimum: 1
+          default: 3
+        ssh_timeout_sec:
+          type: integer
+          minimum: 1
+          default: 30
+        max_output_bytes:
+          type: integer
+          minimum: 1
+          default: 65536
+        redaction_rules:
+          type: array
+          items:
+            type: string
+            minLength: 1
+          description: 自定义脱敏匹配规则组成的 JSON 数组。
+          default: []
+    ModelSettingsState:
+      oneOf:
+        - $ref: '#/components/schemas/ConfiguredSettings'
+        - type: object
+          required:
+            - configured
+          properties:
+            configured:
+              type: boolean
+              const: false
+          additionalProperties: false
+    ConfiguredSettings:
+      type: object
+      allOf:
+        - $ref: '#/components/schemas/ModelPolicy'
+      properties:
+        configured:
+          type: boolean
+          const: true
+        version:
+          $ref: ./common.yaml#/components/schemas/Version
+      required:
+        - configured
+        - version
+        - endpoint_url
+        - diagnosis_model
+        - reviewer_model
+        - max_turns
+        - max_concurrent_diag
+        - ssh_timeout_sec
+        - max_output_bytes
+        - redaction_rules
+      unevaluatedProperties: false
+    SaveModelSettings:
+      type: object
+      allOf:
+        - $ref: '#/components/schemas/ModelPolicy'
+      properties:
+        version:
+          $ref: ./common.yaml#/components/schemas/Version
+        api_key:
+          type: string
+          minLength: 1
+          writeOnly: true
+          format: password
+      anyOf:
+        - required:
+            - version
+        - required:
+            - api_key
+      unevaluatedProperties: false
