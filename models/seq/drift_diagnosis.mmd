@@ -7,7 +7,6 @@ sequenceDiagram
     participant DB as SQLite (Incident/Memory)
     participant Policy as LLMConfigPolicy
     participant Diag as DiagnosisSession (LLM)
-    participant Distill as MemoryDistiller
     participant Gate as CommandSecurityGate
     participant Redact as SecretRedactor
 
@@ -39,19 +38,18 @@ sequenceDiagram
                     Note over Sched: 全局并发已满或目标节点已有活跃诊断任务时，<br/>事件保持 Open 并排队等待名额
                     Sched->>Sched: acquireDiagSlot(nodeId) 成功获取单节点互斥锁与并发名额
                     Sched->>Diag: 启动自主只读根因诊断，事件置为 Diagnosing (UC-12)
-                    Diag->>Distill: 调用 search_memory() 检索历史记忆 (UC-18)
-                    Distill->>DB: searchActiveMemories(keywords, count) 仅查询 Active 记忆
-                    DB-->>Distill: 返回匹配的 MemoryRecord
-                    Distill-->>Diag: 返回历史根因、已验证修复方案及记忆 ID
-                    Diag->>Diag: assembleContext(memories) 组装初始脱敏诊断上下文（声明式 YAML 基线、漂移告警详情与命中历史记忆）
-                    Diag->>DB: 记录本次诊断命中的历史记忆及其 ID（供审批与后续蒸馏）
+                    Diag->>Diag: assembleContext() 组装初始脱敏诊断上下文（声明式 YAML 基线与漂移告警详情）
 
                     Note over Sched,Diag: 若周期探测发现故障已恢复，则终止当前诊断，<br/>禁止继续提交修复计划，并确保诊断名额仅释放一次
 
                     loop ReAct 诊断循环 (未成功提交修复计划 && 诊断 LLM 可用 && 未取消 && turn <= max_turns)
-                        alt 继续只读排查
+                        alt 按需检索历史记忆 (UC-18)
+                            Diag->>DB: 调用 search_memory(keywords, count) 经 MemoryRecord.searchActiveMemories() 检索 Active 记忆（内部同时匹配 symptomKeywords 与 scopeTags）
+                            DB-->>Diag: 返回多条匹配的 Active MemoryRecord
+                            Diag->>DB: 记录本次诊断引用的历史记忆 ID（referencedMemories）
+                        else 继续只读排查
                             Diag->>Gate: 提交动态候选命令 exec_readonly_shell(cmd) (UC-13)
-                            alt 第一层静态规则命中确定性 DESTRUCTIVE
+                            alt 第一层静态规则命中确定性 DESTRUCTIVE（matchStaticDestructive 返回拒绝判定）
                                 Gate-->>Diag: 硬拦截并反馈具体拒绝点与命中规则（写高危审计）
                             else 第二层独立审查智能体语义分级
                                 alt 判定为 MUTATING / DESTRUCTIVE 或异常 Fail-Closed
@@ -65,15 +63,15 @@ sequenceDiagram
                                 end
                             end
                         else 已定位根因，提交修复方案
-                            Diag->>Gate: 校验 propose_remediation_plan() 静态破坏性拦截
-                            alt 命中静态规则确定性 DESTRUCTIVE
-                                Gate-->>Diag: 硬拦截并反馈具体拒绝点与命中规则，供智能体在剩余轮数内修正
-                            else 方案合规
-                                Gate-->>Diag: 方案合规（无确定性破坏指令）
-                                Diag->>DB: 原子校验事件仍为 Diagnosing，生成版本化 Pending 修复计划，事件置为 Pending Approval (UC-15)
+                            Diag->>Gate: evaluatePlanStaticSafety(commands) 逐条静态破坏性拦截，返回全量 List<SecurityDecision>
+                            alt 存在任一命令命中静态确定性 DESTRUCTIVE
+                                Gate-->>Diag: 硬拦截并反馈具体拒绝点与命中规则（写高危审计），作为工具返回供智能体在剩余轮数内修正
+                            else 全部命令均通过静态审查
+                                Gate-->>Diag: 方案合规（全量 SecurityDecision 均放行）
+                                Diag->>DB: 原子校验事件仍为 Diagnosing，调用 submitPlan(rootCause, actions) 生成版本化 Pending 修复计划，会话挂起等待审批，事件置为 Pending Approval (UC-15)
                             end
                         end
-                        Diag->>DB: 记录本轮脱敏诊断轨迹（DiagnosticStep，含安全审查拒绝原因）
+                        Diag->>DB: 记录本轮 LLM 调用轨迹（DiagnosticStep：stepNo、thought、completion、toolCalls、redactedObservation 及关联的 0..* SecurityDecision）
                     end
                     opt 事件仍为 Diagnosing，且（诊断 LLM 不可用或超时，或达到 max_turns 仍未成功提交合规修复计划）
                         Diag->>DB: 终止推理，记录异常原因，保留脱敏轨迹，事件置为 Escalated 交人工介入

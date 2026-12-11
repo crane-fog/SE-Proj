@@ -10,13 +10,13 @@ sequenceDiagram
 
     Note over Inc,Distill: 触发守卫：仅经审批执行收敛或人工修复确认的 Resolved 触发；<br/>无修复动作的瞬态自愈不触发 UC-17。
 
-    Inc->>Distill: 发布故障已解决事件（含漂移症状、诊断轨迹、命中历史记忆及其 ID、人工微调与已验证修复步骤）
+    Inc->>Distill: 发布故障已解决事件（含漂移症状、诊断轨迹、引用的历史记忆 ID 列表、人工微调与已验证修复步骤）
     Distill->>Redact: 执行二次密钥脱敏扫描 (UC-14)
     Redact-->>Distill: 返回脱敏净化后的排障轨迹与历史记忆上下文
     Distill->>LLM: 请求压缩提炼结构化故障经验 (UC-17)
     alt LLM 调用成功，返回结构化记忆
-        LLM-->>Distill: 调用 commit_memory_record(symptom_keywords, root_cause, remediation_steps, scope_tags, matched_memory_id, is_modified)
-        Distill->>Distill: 校验结构化字段及 matched_memory_id（为空或属于本次诊断命中的历史记忆）
+        LLM-->>Distill: 调用 commit_memory_record(symptom_keywords, root_cause, remediation_steps, scope_tags, referenced_memory_ids, is_modified)
+        Distill->>Distill: 校验结构化字段及 referenced_memory_ids（属于本次诊断召回的历史记忆；若 is_modified=true 可生成低置信度替代建议供人工参考）
         alt 校验通过
             Distill->>Redact: 对待入库记忆草案执行密钥脱敏扫描 (UC-14)
             Redact-->>Distill: 返回脱敏记忆草案
@@ -31,7 +31,7 @@ sequenceDiagram
     Note over Inc,DB: 蒸馏失败不影响 Incident 的 Resolved 状态。<br/>Pending Review 草案不参与 search_memory() 检索，且暂存时严禁修改既有 Active 记忆。
 
     opt 已生成 Pending Review 记忆草案
-        Op->>Distill: 在 Web 控制台查看待审阅蒸馏记忆卡片（可轻度编辑）
+        Op->>Distill: 在 Web 控制台查看待审阅蒸馏记忆卡片（可轻度编辑，可参考低置信度替代建议并自主决定是否替代旧记忆）
         Distill->>DB: 查询或更新 Pending Review 草案
         DB-->>Distill: 返回草案内容
         Distill-->>Op: 展示待审阅记忆卡片
@@ -41,29 +41,25 @@ sequenceDiagram
             DB-->>Distill: 返回处理结果（原始故障日志保留归档，原 Active 记忆零改动）
             Distill-->>Op: 返回丢弃结果
         else Operator 核对无误，点击“确认入库” (UC-17 / UC-18)
-            Op->>Distill: 提交确认入库请求
-            Distill->>DB: commitThreeBranchTx(draft, operator) 开启单一 SQLite 事务并校验草案仍为 Pending Review
+            Op->>Distill: 提交确认入库请求（含可选 supersedeTarget 或复用目标记忆 ID）
+            Distill->>DB: commitMemory(draft, operator, supersedeTarget) 开启单一 SQLite 事务并校验草案仍为 Pending Review
             alt 草案已处理（非 Pending Review）
                 DB-->>Distill: 回滚事务，拒绝重复确认
-            else 分支 1：未命中旧记忆 (matched_memory_id 为空)
+            else 独立新增为 Active 记忆（默认，或新旧方案适用场景不同时共存）
                 DB-->>Distill: 草案转为全新 Active 记忆并建立关键词索引（提交事务）
-            else 分支 2：命中旧记忆且未修改 (is_modified = false) 且旧记录仍为 Active
+            else 人工选择复用某条既有 Active 记忆（目标仍为 Active）
                 DB-->>Distill: 递增原 Active 记录 hit_count、刷新 last_verified_at，草案置为 Discarded（提交事务）
-            else 分支 3：命中旧记忆且经修改 (is_modified = true) 且旧记录仍为 Active
-                DB-->>Distill: 草案转为新版 Active 记忆，同步将旧记录标记为 Superseded（提交事务）
-            else 异常分支：关联旧记忆在审阅期间已非 Active (UC-17 5b)
+            else 人工显式选择替代某条既有 Active 记忆（supersedeTarget 仍为 Active）
+                DB-->>Distill: 草案转为新版 Active 记忆，同步将目标旧记录标记为 Superseded（提交事务）
+            else 异常分支：所选目标旧记忆在审阅期间已非 Active (UC-17 5b)
                 DB-->>Distill: 回滚事务、阻断静默覆盖，提示基于最新 Active 版本复核或独立入库
             end
             Distill-->>Op: 返回确认入库结果或冲突提示
         end
     end
 
-    Note over Distill,Vw: 日常检索与生命周期维护 (UC-18)
-    Op->>Distill: 关键词检索 Active 记忆 / 编辑修复模板 / 归档过时记忆
-    Distill->>DB: 查询 Active MemoryRecord 或更新修复模板及归档状态
-    DB-->>Distill: 返回最新 Active 记忆列表
-    Distill-->>Op: 返回检索或维护结果
-    Vw->>Distill: 只读查阅长期记忆库
-    Distill->>DB: 仅查询 Active MemoryRecord
-    DB-->>Distill: 返回 Active 记忆列表
-    Distill-->>Vw: 返回 Active 记忆只读视图
+    Note over DB,Vw: 日常检索与生命周期维护 (UC-18)：读检索直接经 MemoryRecord.searchActiveMemories() 执行（内部同时匹配 symptomKeywords 与 scopeTags）
+    Op->>DB: 关键词检索 Active 记忆 / 编辑修复模板 / 归档过时记忆
+    DB-->>Op: 返回最新 Active 记忆列表或维护结果
+    Vw->>DB: 只读查阅长期记忆库（仅查询 Active MemoryRecord）
+    DB-->>Vw: 返回 Active 记忆只读视图

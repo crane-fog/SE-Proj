@@ -112,7 +112,7 @@ classDiagram
             +bool failClosedEnabled
             +evaluateDynamicCommand(cmd) SecurityDecision
             +evaluatePlanStaticSafety(commands) List~SecurityDecision~
-            +matchStaticDestructive(cmd) bool
+            +matchStaticDestructive(cmd) SecurityDecision
             +invokeReviewerAgent(cmd) SecurityDecision
         }
 
@@ -145,6 +145,7 @@ classDiagram
             +scheduleManifest(manifest) void
             +runBuiltinProbe(node, manifest) DriftProbeResult
             +deduplicateOrOpen(probe) Incident
+            +openInteractiveIncident(node, msg) Incident
             +acquireDiagSlot(nodeId) bool
             +releaseDiagSlot(nodeId) void
             +dispatchDiagnosis() void

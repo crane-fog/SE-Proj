@@ -1,0 +1,39 @@
+stateDiagram-v2
+    direction TB
+
+    [*] --> Running : 自动漂移调度获锁或人工主动发起排障<br/>[关联唯一 Incident：自动漂移由 deduplicateOrOpen 创建 / 交互式由 openInteractiveIncident 创建]<br/>/ 调用 assembleContext() 组装初始上下文（自动漂移载入观测快照；交互式直接载入用户输入），turnCount = 0
+
+    Running --> Running : 调用 runNextTurn() 执行单轮 LLM 推理与工具调用<br/>[turnCount < maxTurns && 触发 search_memory 或 exec_readonly_shell]<br/>/ 记录 DiagnosticStep（stepNo++，turnCount++）；按需经 MemoryRecord.searchActiveMemories() 检索 Active 记忆或经 CommandSecurityGate.evaluateDynamicCommand() 审查执行只读 SSH，脱敏写入 redactedObservation
+    Running --> Running : 调用 propose_remediation_plan 但静态审查拦截<br/>[turnCount < maxTurns && evaluatePlanStaticSafety(commands) 存在 allowed == false]<br/>/ 不创建 RemediationPlan，记录高危 AuditLog，将全量 SecurityDecision 中的拒绝原因写入当前 DiagnosticStep.redactedObservation，供下一轮修正
+
+    Running --> WaitingApproval : 调用 propose_remediation_plan 且全量静态审查通过<br/>[evaluatePlanStaticSafety(commands) 所有 SecurityDecision 均 allowed == true]<br/>/ 调用 submitPlan(rootCause, actions) 生成版本化 Pending 计划，挂起会话并释放诊断名额
+
+    Running --> Completed : 交互式排障纯问答或只读排查结束<br/>[mode == Interactive && 无需变更修复计划且会话结束]<br/>/ 汇总 rootCauseSummary、释放诊断名额并正常结束会话
+
+    Running --> Aborted : 达到单周期推理轮数上限<br/>[turnCount >= maxTurns]<br/>/ 调用 abortOnLimit()，保留脱敏 DiagnosticStep 轨迹，释放诊断名额，关联 Incident 置 Escalated
+    Running --> Aborted : LLM 不可用/超时、人工接手中止或周期探测发现节点已自愈<br/>/ 立即终止 ReAct 循环并释放诊断名额（LLM 故障或人工接手置 Escalated；探测自愈置 Resolved）
+
+    WaitingApproval --> WaitingApproval : Admin 微调 Pending 计划参数（revisePlan）<br/>[新版计划通过安全审查并仍处于 Pending]<br/>/ 旧计划置 Superseded，会话保持挂起等待新版计划审批结论
+    WaitingApproval --> Running : Operator / Admin 附约束驳回计划（rejectAndReplan）<br/>[重新获取单节点锁与全局诊断名额]<br/>/ 调用 resumeWithRejection(constraint)，将驳回约束作为上一步 propose_remediation_plan 的工具返回写入 redactedObservation，沿用原上下文并重置 turnCount = 0
+    WaitingApproval --> Completed : Admin 批准当前有效 Pending 计划（approveAndLock）<br/>/ 调用 completeWithApproval(plan) 接收审批结果并正常结束会话（后续执行由 RemediationExecutor 接管）
+    WaitingApproval --> Aborted : 待审批期间周期探测发现节点已自愈或人工取消关闭<br/>/ 关联 Pending 计划置 Superseded，终止挂起会话并清理待审批恢复回调
+
+    Completed --> [*]
+    Aborted --> [*]
+
+    note right of Running
+        单步与轮数不变量：
+        1. 每个 DiagnosticStep 对应一次 LLM API 调用，stepNo 在整个会话内持续递增；
+        2. turnCount 用于单次规划周期的防死循环上限校验（maxTurns），
+           被驳回恢复后清零重算，原有完整对话上下文继续沿用；
+        3. evaluatePlanStaticSafety(commands) 逐条调用 matchStaticDestructive(cmd)
+           并返回全量命令的 List~SecurityDecision~，任一被拦截即反馈修正。
+    end note
+
+    note right of WaitingApproval
+        挂起与多版本语义：
+        1. 进入 WaitingApproval 后立即释放全局并发诊断名额；
+        2. 同一 DiagnosisSession 经多次驳回重规划可提交多个版本的 RemediationPlan；
+        3. 仅当 Admin 批准有效计划后经 completeWithApproval(plan) 进入 Completed，
+           计划批准后的执行与收敛验证由 RemediationExecutor 独立推进。
+    end note

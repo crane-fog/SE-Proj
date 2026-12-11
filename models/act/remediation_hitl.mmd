@@ -18,14 +18,14 @@ flowchart TD
     subgraph LaneCP["泳道二：控制面（状态保护、审批与执行引擎）"]
         C1["单事务校验权限、Pending 状态及版本<br/>条件更新为 Rejected，保存约束、审计及可靠重规划任务"]
         R1{"驳回事务成功？"}
-        R2["重规划并执行适用 UC-13 检查<br/>按原计划及请求标识去重创建新版 Pending"]
+        R2["唤醒原 DiagnosisSession（保留上下文、重置轮数，将约束作为工具返回）<br/>执行重规划及静态 UC-13 检查，按原计划及请求标识去重创建新版 Pending"]
         R3{"新版生成并保存成功？"}
         R4["保留旧版 Rejected，记录生成或审查失败<br/>事件置 Escalated，转人工处理"]
         S1{"微调候选通过 UC-13 审查？"}
         S2["审查拒绝或超时：不替代旧版<br/>展示拒绝原因；不得绕过审查执行"]
         C2["单事务重新校验 Admin 权限、Pending 及版本<br/>创建新版 Pending，旧版置 Superseded 并绑定 replacedBy<br/>记录人工修改标记（对应状态图 isModified=true）及审计"]
         S3{"替代事务成功？"}
-        C5["单事务校验 Admin 权限、有效 Pending 及目标版本<br/>绑定不可变命令与目标节点，置 Approved / Queued<br/>写审批审计及唯一 executionId 的执行任务 Outbox"]
+        C5["单事务校验 Admin 权限、有效 Pending 及目标版本<br/>绑定不可变命令与目标节点，置 Approved / Queued<br/>通知原 DiagnosisSession 结束，写审批审计及唯一 executionId 的执行任务 Outbox"]
         C3{"审批事务成功？"}
         C4["拒绝无权限、过时或竞争失败的请求<br/>事务失败不留下部分状态；提交结果未知先查询原请求"]
         Q1["可靠投递任务，按 executionId 去重消费<br/>原子抢占执行权及单节点互斥锁"]
