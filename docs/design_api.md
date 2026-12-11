@@ -38,6 +38,16 @@ JSON 字段采用 `snake_case`，资源 ID 与幂等请求 ID 使用 UUID 字符
 
 依据见[概要设计](./high_level_design.md#4-接口设计)、[SRS v1.2 变更记录](./srs_change_record.md#v12)及[数据库接口协同清单](https://github.com/crane-fog/SE-Proj/blob/design/database/docs/design_database.md#L381-L396)。
 
+### SSH 节点首次纳管与指纹变化
+
+依据 [#42 的维护者回复](https://github.com/crane-fog/SE-Proj/issues/42#issuecomment-7613534880)，首次纳管采用首次信任（TOFU），假定注册时的网络和目标地址可信。管理员调用 `POST /api/v1/nodes` 时，控制面从 SSH 握手取得主机公钥，计算指纹，在注册成功时保存为该 `node_id` 的可信指纹。管理员无需提供指纹或 `known_hosts`。
+
+此后每次建立 SSH 连接，都须在用户认证和命令执行前比对已登记指纹。发现变化时，控制面保留原指纹，将该节点标为离线并中止其所有远程操作，包括连通性测试、基线试运行、定时探测、诊断和修复。已排队的任务不得下发，运行中的任务停止后续步骤。超时重试或再次测试均不能解除阻断，其他节点不受影响。
+
+健康首页根据 `GET /api/v1/overview` 的 `host_key_mismatch_node_ids` 提示哪些节点因指纹变化而停止操作。[节点列表](./api/nodes.yaml)用 `host_key_mismatch` 区分指纹变化与普通离线。[监控端点](./api/monitoring.yaml)为受影响的节点持续输出 `node_ssh_host_key_mismatch{node_id="…"} 1`，供 Prometheus 告警。
+
+即使是预期内的重装或换机，管理员也须先核实目标主机安全，再移除旧节点并重新注册。新登记分配新的 `node_id`，按首次信任记录当前指纹。旧节点的事件和审计记录仍归旧 ID，旧任务不能转到新节点继续执行。
+
 ### 待确认
 
-首次纳管时用于核验 SSH 主机身份的可信来源，以及主机密钥变更后的处理，见[讨论 #42](https://github.com/crane-fog/SE-Proj/issues/42)。其余业务错误码、排障对话及故障详情的 SSE 订阅、普通非隔离事件的人工结案权限留待确定。
+其余业务错误码、排障对话及故障详情的 SSE 订阅、普通非隔离事件的人工结案权限留待确定。
