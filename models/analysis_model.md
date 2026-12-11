@@ -54,7 +54,7 @@
 
 ### 2. 状态图
 
-- **故障事件状态图**（[`state/incident.mmd`](./state/incident.mmd)）：刻画 `Incident` 在 `Open`、`Diagnosing`、`PendingApproval`、`Executing`、`Escalated` 与 `Resolved` 间的完整流转，覆盖逻辑键去重、LLM 故障降级、复检仍漂移统一置为 `Escalated` 并由 `Escalated --> Open` 统一触发重新诊断，以及通过 `ProbeRecovery` 统一汇合周期探测恢复回调（自动关闭且不触发蒸馏）。
+- **故障事件状态图**（[`state/incident.mmd`](./state/incident.mmd)）：刻画 `Incident` 在 `Open`、`Diagnosing`、`PendingApproval`、`Executing`、`Escalated` 与 `Resolved` 间的完整流转，覆盖逻辑键去重、LLM 故障降级、复检仍漂移统一置为 `Escalated` 并由 `Escalated --> Open` 统一触发重新诊断，以及各未关闭状态在周期探测恢复时直接收敛关闭为 `Resolved`（不触发蒸馏）。
 - **诊断会话状态图**（[`state/diagnosis_session.mmd`](./state/diagnosis_session.mmd)）：刻画 `DiagnosisSession` 在 `Running`、`WaitingApproval`、`Completed` 与 `Aborted` 间的生命周期，覆盖自动漂移与主动交互式排障双入口、单步 `DiagnosticStep` 记录与 `propose_remediation_plan` 全量静态审查（`evaluatePlanStaticSafety`）拦截修正、提交 `Pending` 计划后挂起并释放诊断名额、批准后结束会话（`completeWithApproval`）或附约束驳回后沿用上下文并重置单周期轮数恢复会话（`resumeWithRejection`），以及轮数超限（`abortOnLimit`）、LLM 故障、探测自愈与交互式纯问答结束路径。
 - **修复计划状态图**（[`state/remediation_plan.mmd`](./state/remediation_plan.mmd)）：刻画 `RemediationPlan` 的 4 个顶层状态（`Pending`、`Approved`、`Rejected`、`Superseded`）与 `Approved` 内部 13 个执行子状态（从 `Queued`、`PreChecking`、`Running`、`Verifying` 到各终态及 `TimeoutUncertain` → `ManualReview` → `UncertainClosed`），覆盖防过时审批、Outbox 唯一 `executionId`、单节点互斥锁、`fencing token`、Fail-Fast 与超时节点隔离人工核查。
 - **长期记忆状态图**（[`state/memory_record.mmd`](./state/memory_record.mmd)）：刻画 `MemoryRecord` 在 `PendingReview`、`Active`、`Superseded`、`Archived` 与 `Discarded` 间的生命周期，明确仅 `Active` 参与 `search_memory()` 检索（检索内部同时匹配 `symptomKeywords` 与 `scopeTags`，不递增 `hit_count`）；`isModified=true` 仅作为低置信度替代建议供人工参考，支持独立新增共存、复用既有记忆递增 `hit_count`、人工显式指定替代目标或零副作用丢弃。

@@ -12,7 +12,7 @@ stateDiagram-v2
     Diagnosing --> Escalated : 推理超限或 LLM 故障<br/>[turnCount >= maxTurns || LLM 不可用]<br/>/ 终止循环、保留脱敏日志、释放名额、持续告警并立即转人工
 
     PendingApproval --> PendingApproval : Operator 或 Admin 附约束驳回<br/>/ 原计划置 Rejected，唤醒原 DiagnosisSession 携带约束重规划（重置轮数）并生成新版 Pending 计划
-    PendingApproval --> Executing : Admin 批准修复计划<br/>[目标计划为有效 Pending 且版本未过时]<br/>/ 事务内将计划置 Approved、写审计日志并通知原 DiagnosisSession 结束，结束待审批恢复回调
+    PendingApproval --> Executing : Admin 批准修复计划<br/>[目标计划为有效 Pending 且版本未过时]<br/>/ 事务内将计划置 Approved、写审计日志并通知原 DiagnosisSession 结束
 
     Executing --> Resolved : 执行前只读预检发现已自愈<br/>/ 中止下发并自动关闭（无修复动作，不蒸馏）
     Executing --> Resolved : 全部命令成功且基线复检通过<br/>/ 标记已解决并触发 UC-17 记忆蒸馏草案
@@ -21,12 +21,10 @@ stateDiagram-v2
     Escalated --> Open : Operator 或 Admin 选择重新诊断<br/>[复检仍漂移或人工核查后决定重诊]<br/>/ 将当前事件重新入队等待诊断调度
     Escalated --> Resolved : 人工核查并确认基线已恢复<br/>/ 记录核查结论及实际修复步骤<br/>[有已验证的修复记录] 触发 UC-17 记忆蒸馏草案
 
-    state "周期探测器（恢复处理）" as ProbeRecovery
-    Open --> ProbeRecovery : 探测恢复 / 传入撤销排队回调（如有）
-    Diagnosing --> ProbeRecovery : 探测恢复 / 传入终止诊断并释放名额的回调
-    PendingApproval --> ProbeRecovery : 探测恢复 / 传入作废待审计划的回调（置 Superseded）
-    Escalated --> ProbeRecovery : 探测恢复<br/>[无需执行异常核查且无人工修复动作]<br/>/ 传入空回调
-    ProbeRecovery --> Resolved : 调用入口传入的回调，统一按自动恢复关闭（不蒸馏）
+    Open --> Resolved : 周期探测恢复<br/>/ 撤销排队（如有），按自动恢复关闭（不蒸馏）
+    Diagnosing --> Resolved : 周期探测恢复<br/>/ 终止当前诊断并释放名额，按自动恢复关闭（不蒸馏）
+    PendingApproval --> Resolved : 周期探测恢复<br/>/ 作废待审计划（置 Superseded），按自动恢复关闭（不蒸馏）
+    Escalated --> Resolved : 周期探测恢复<br/>[无需执行异常核查且无人工修复动作]<br/>/ 按自动恢复关闭（不蒸馏）
 
     Resolved --> [*] : 事件归档（后续再漂移将新建独立 Open 事件）
 
@@ -42,8 +40,8 @@ stateDiagram-v2
         新版本须重新通过 UC-13 安全审查，Admin 才可批准该版本。
     end note
 
-    note right of ProbeRecovery
+    note right of Resolved
         Active 基线统一周期巡检。持续漂移只更新当前事件的
-        lastSeenAt、driftCount 和观测快照，事件保持原状态。
-        此处汇合各入口的恢复回调，不新增持久化事件状态。
+        lastSeenAt、driftCount 和观测快照，事件保持原状态；
+        探测恢复直接收敛关闭为 Resolved，不触发记忆蒸馏。
     end note
