@@ -1,0 +1,105 @@
+sequenceDiagram
+    autonumber
+    actor Op as Operator (运维员)
+    actor Adm as Admin (管理员)
+    participant Exec as RemediationExecutor (HITL 审批执行器)
+    participant Gate as CommandSecurityGate
+    participant Diag as DiagnosisSession (LLM)
+    participant DB as SQLite (Incident/Plan/Audit)
+    participant Node as 受管 Linux 节点 (SSH)
+    participant Redact as SecretRedactor
+
+    Adm->>Exec: 打开待审批故障详情（查看告警、命中记忆、脱敏轨迹与计划版本）
+    loop 审阅期间每次驳回或微调当前版本
+        alt Operator / Admin 附约束驳回重规划 (UC-16)
+            Op->>Exec: 提交计划版本及约束反馈，驳回当前计划
+            Exec->>DB: 仅当指定版本仍为 Pending 时原子置为 Rejected
+            alt 已驳回
+                DB-->>Exec: 驳回成功
+                Exec->>Diag: resumeWithRejection(constraint) 唤醒原 DiagnosisSession（保留上下文、重置轮数，将驳回约束作为 propose_remediation_plan 工具返回）
+                Diag->>Gate: evaluatePlanStaticSafety(commands) 静态安全审查新修复方案
+                Gate-->>Diag: 返回全量 List<SecurityDecision>（均通过审查）
+                Diag->>DB: submitPlan(rootCause, actions) 生成新版本号 Pending 计划，会话挂起，事件保持 Pending Approval
+            else 指定版本已失效
+                DB-->>Exec: 未更新
+                Exec-->>Op: 驳回未生效，请刷新
+            end
+        else Admin 微调命令参数 (UC-15 2a)
+            Adm->>Exec: 提交所审版本号及修改后的参数
+            Exec->>Gate: 对微调后命令执行 UC-13 双层安全审查
+            Gate-->>Exec: 无确定性 DESTRUCTIVE，审查通过
+            Exec->>DB: 同一事务内仅当所审版本仍为 Pending 时置为 Superseded，并创建新版 Pending 计划 (is_modified=true)
+            alt 已替换
+                DB-->>Exec: 返回新版计划
+            else 审查期间原版本已获批、被驳回或被替代
+                DB-->>Exec: 未更新，未创建新版
+                Exec-->>Adm: 微调未生效，请刷新
+            end
+        end
+        opt 本次操作生成了新版计划
+            Exec-->>Adm: 返回新版本号、目标节点、有序命令与风险，供重新审阅
+        end
+    end
+
+    Adm->>Exec: 针对目标计划版本点击“批准并执行” (UC-15)
+    Exec->>DB: 事务校验计划当前状态是否为 Pending 且版本匹配
+    alt 并发审批或期间已被驳回/微调（状态非 Pending）
+        DB-->>Exec: 状态校验失败（版本已过时）
+        Exec-->>Adm: 拒绝执行并提示“计划状态已过时，请刷新”
+    else 校验通过（有效 Pending 计划）
+        DB-->>Exec: 原子更新计划为 Approved、事件为 Executing，写入审批审计日志
+        Exec->>Diag: completeWithApproval(plan) 回传批准结果并结束原诊断会话
+        Exec->>Node: 执行前轻量级只读状态预检 (UC-07)
+        alt 预检发现节点已自行恢复期望状态
+            Node-->>Exec: 实际态已满足基线
+            Exec->>DB: 记录执行结果为无需修复（未下发），写审计日志，事件置为 Resolved（不触发蒸馏）
+        else 预检发现节点失联或目标前提已偏移
+            Node-->>Exec: 节点不可达 / 诊断前提不再成立
+            Exec->>DB: 记录执行结果为预检中止（未下发），事件置为 Escalated 交人工核查
+        else 预检确认漂移前提仍成立
+            Node-->>Exec: 节点可达且仍处于漂移状态
+            loop 仍有待执行动作，且此前动作均成功
+                Exec->>Node: 按序 SSH 下发已批准队列的第 i 条修复命令
+                alt 命令返回退出码 0（成功）
+                    Node-->>Exec: 返回原始执行输出
+                    Exec->>Redact: 脱敏回显输出 (UC-14)
+                    Redact-->>Exec: 返回脱敏回显
+                    Exec->>DB: 记录第 i 步成功、退出码 0 及脱敏回显
+                else 命令返回非零退出码
+                    Node-->>Exec: 返回退出码与执行输出
+                    Exec->>Exec: 停止队列，禁止自动重试或回滚
+                    Exec->>Redact: 脱敏本步输出
+                    Redact-->>Exec: 返回脱敏回显
+                    Exec->>DB: 记录第 i 步失败、退出码及脱敏回显，后续各步记为 Skipped
+                    Exec->>DB: 记录执行结果 PartialFailed，事件置为 Escalated
+                else SSH 执行超时（结果不确定）
+                    Node--xExec: 执行超时无响应（严禁自动重试）
+                    Exec->>Exec: 停止队列，保留超时位置及已捕获输出
+                    Exec->>Redact: 脱敏超时前已捕获的输出
+                    Redact-->>Exec: 返回脱敏回显
+                    Exec->>DB: 记录第 i 步超时、结果不确定及已捕获的脱敏回显，后续各步记为 Skipped
+                    Exec->>DB: 记录执行结果 TimeoutUncertain，事件置为 Escalated 交人工核查
+                end
+            end
+            alt 队列因失败或超时停止
+                Exec->>Node: 采集一次只读快照刷新现场态
+                alt 成功取得快照
+                    Node-->>Exec: 返回现场快照
+                    Exec->>Redact: 脱敏快照输出
+                    Redact-->>Exec: 返回脱敏快照
+                    Exec->>DB: 将脱敏快照关联到本次执行的异常步骤
+                else 未能取得快照
+                    Exec->>DB: 记录本次执行的快照采集失败
+                end
+            else 全部修复命令均成功执行
+                Exec->>Node: 自动重跑声明式状态基线探测验证收敛 (UC-07)
+                alt 复检通过（期望状态已收敛）
+                    Node-->>Exec: 实际态完全匹配 Active 基线
+                    Exec->>DB: 记录执行结果 Completed、复检收敛，事件流转为 Resolved，触发 UC-17 记忆蒸馏
+                else 复检仍存在漂移
+                    Node-->>Exec: 仍偏离期望状态
+                    Exec->>DB: 记录执行结果 VerificationFailed 及复检差异，事件置为 Escalated（未关闭），提示重新诊断或转人工
+                end
+            end
+        end
+    end

@@ -1,0 +1,68 @@
+stateDiagram-v2
+    direction TB
+
+    [*] --> Pending : 智能体提交修复方案或重规划生成<br/>[通过 UC-13 静态破坏性拦截]<br/>/ 绑定计划版本号、目标节点与命令列表
+
+    Pending --> Approved : Admin 批准执行<br/>[当前状态为 Pending && 版本号一致]<br/>/ 单事务更新状态、写审批审计及执行任务 Outbox（唯一 executionId）
+    Pending --> Rejected : Operator / Admin 附约束驳回<br/>[UC-16 驳回重规划]<br/>/ 记录约束反馈并驱动智能体生成新版本计划
+    Pending --> Superseded : Admin 微调命令参数<br/>[当前状态及版本一致 && 新版本通过 UC-13 安全审查]<br/>/ 单事务作废旧版、创建新版 Pending 并绑定 replacedBy（isModified=true）
+    Pending --> Superseded : 关联故障事件自动恢复收敛<br/>[UC-07 周期探测满足基线 && 当前状态仍为 Pending]<br/>/ 记录作废原因 SelfHealed，关联故障事件置 Resolved
+
+    state Approved {
+        direction TB
+        [*] --> Queued
+        Queued --> PreChecking : 消费执行任务<br/>[成功抢占 executionId 执行权及单节点互斥锁]<br/>/ 持锁执行 UC-07 只读预检，绑定前提状态版本
+        Queued --> PreCheckAborted : 排队超过截止时间<br/>/ 记录 QueueExpired，关联故障事件置 Escalated
+        PreChecking --> Running : 预检通过<br/>[节点可达 && 前提成立 && 状态版本有效 && 执行权有效]<br/>/ 持久化第 1 条命令下发意图，再通过执行网关校验并下发
+        PreChecking --> PreCheckAborted : 节点已自愈<br/>/ 记录 SelfHealed，关联故障事件置 Resolved
+        PreChecking --> PreCheckAborted : 失联、前提偏移、预检超时或采集失败<br/>/ 记录具体中止原因，关联故障事件置 Escalated
+        Running --> Running : 当前命令退出码为 0<br/>[仍有后续命令 && 下一步前提及执行权校验通过]<br/>/ 持久化当前结果及下一条下发意图，再下发下一条
+        Running --> ExecutionAborted : 当前命令已确认结束<br/>[仍有后续命令 && 下一步前提偏移或无法验证]<br/>/ 停止后续命令并标记 Skipped，关联故障事件置 Escalated
+        Running --> Verifying : 全部命令退出码为 0<br/>/ 持久化最后一条结果，启动有截止时间的只读基线复检
+        Verifying --> Completed : 复检满足声明式基线<br/>/ 持久化验证证据，关联故障事件置 Resolved
+        Verifying --> VerificationFailed : 复检不满足基线<br/>/ 记录差异，关联故障事件置 Escalated
+        Verifying --> VerificationUncertain : 复检超时、节点失联或采集失败<br/>/ 记录无法确认收敛，关联故障事件置 Escalated
+        Running --> PartialFailed : 任一命令返回非零退出码<br/>[Fail-Fast 策略]<br/>/ 立即中止后续命令（标记 Skipped），不自动回滚，重跑只读快照并置 Escalated
+        Running --> TimeoutUncertain : SSH 超时、连接中断、执行权丢失或重启后发现下发结果未知<br/>[严禁自动重发或继续后续命令]<br/>/ 持久化节点隔离标记，停止队列，关联故障事件置 Escalated
+        TimeoutUncertain --> ManualReview : 创建人工核查任务<br/>/ 尝试采集只读快照，保留节点隔离，拒绝冲突计划执行
+        ManualReview --> UncertainClosed : Admin 提交核查证据<br/>[确认远端命令已结束或未启动 && 最新状态快照可用]<br/>/ 记录实际结果并解除隔离；满足基线置 Resolved，否则维持 Escalated
+
+        PreCheckAborted --> [*]
+        Completed --> [*]
+        ExecutionAborted --> [*]
+        PartialFailed --> [*]
+        VerificationFailed --> [*]
+        VerificationUncertain --> [*]
+        UncertainClosed --> [*]
+    }
+
+    Approved --> [*]
+    Rejected --> [*]
+    Superseded --> [*]
+
+    note right of Pending
+        并发与过时审批保护：
+        仅 Pending 态允许触发一次审批。
+        审批、驳回、替代和自愈作废均按状态与版本进行原子条件更新。
+        若旧页面在状态变为 Approved / Rejected / Superseded 后
+        再次提交审批，服务端一律拒绝并提示“计划状态已过时，请刷新”。
+    end note
+
+    note right of Queued
+        Outbox 可重复投递；消费者按 executionId 去重并原子抢占执行权。
+        单节点互斥锁冲突时留在 Queued，禁止提前预检或执行。
+        审批绑定不可变版本、命令内容及目标节点，执行时校验一致性。
+        重启仅恢复已确认的检查点；有下发意图但无确定结果时进入 TimeoutUncertain。
+        执行网关校验 fencing token，拒绝旧执行者下发。
+        租约到期不代表远端命令结束，不得自动解除节点隔离。
+    end note
+
+    note right of Running
+        命令以 executionId 与序号唯一标识，结果事件去重并校验当前序号。
+        每次下发前检查该步骤预期前提，允许之前命令造成的预期变化。
+        互斥覆盖平台内同节点冲突计划；关键前提由执行端校验后再执行。
+        输出统一脱敏持久化；失败状态与审计先落盘，快照失败单独记录。
+        已知命令结束的终态释放执行权和单节点互斥锁；未知结果保留隔离。
+        人工核查关闭不恢复原队列；需要继续修复时创建新版本重新审批。
+        Resolved / Escalated 均属于关联故障事件，不是计划状态。
+    end note

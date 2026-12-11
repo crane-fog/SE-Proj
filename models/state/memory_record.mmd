@@ -1,0 +1,33 @@
+stateDiagram-v2
+    direction TB
+
+    [*] --> PendingReview : 故障经已验证修复置 Resolved<br/>[非无修复动作瞬态自愈 && 经 UC-14 二次脱敏 && 蒸馏成功]<br/>/ 调用 commit_memory_record() 暂存草案
+
+    PendingReview --> PendingReview : Operator 审阅前轻度编辑<br/>/ 更新草案字段（仍不参与检索）
+    PendingReview --> PendingReview : 确认入库冲突<br/>[所选复用或替代目标已非 Active]<br/>/ 阻断静默覆盖并提示基于最新 Active 复核或独立入库
+    PendingReview --> Active : Operator 确认独立入库<br/>[未指定替代目标（默认，或新旧方案适用场景不同时共存）]<br/>/ 单事务转为全新 Active 条目并建立关键词索引
+    PendingReview --> Active : Operator 确认入库并显式替代旧记忆<br/>[指定 supersedeTarget && 目标记录仍为 Active]<br/>/ 单事务写入新版 Active 并同步将目标旧记录置为 Superseded
+    PendingReview --> Discarded : Operator 确认复用既有记忆<br/>[指定复用目标 && 目标记录仍为 Active]<br/>/ 单事务递增原 Active 记录 hit_count、更新 last_verified_at，本草案归档关闭
+    PendingReview --> Discarded : Operator 判定一次性偶发异常并丢弃<br/>/ 仅标记草案 Discarded（严禁修改原 Active 记忆）
+
+    Active --> Active : 诊断/对话按需检索命中 [search_memory()]（内部同时匹配 symptomKeywords 与 scopeTags，不更新 hit_count）；<br/>或 Operator 确认复用（递增 hit_count、更新 last_verified_at）；<br/>或 Operator 编辑修复模板
+    Active --> Superseded : Operator 确认入库新记忆时显式指定替代<br/>[单事务生成新版 Active 记忆]<br/>/ 绑定 supersededBy 并退出检索范围
+    Active --> Archived : Operator 人工归档过时经验<br/>[UC-18 记忆中心维护]<br/>/ 退出 search_memory() 检索范围
+
+    Superseded --> [*]
+    Archived --> [*]
+    Discarded --> [*]
+
+    note right of PendingReview
+        检索隔离与原子性不变量：
+        1. 仅 Active 状态参与 search_memory() 检索；
+        2. Pending Review 草案暂存与人工主动丢弃草案
+           均不得影响任何既有 Active 记忆；
+        3. isModified=true 仅作为低置信度替代建议供人工参考，不强制替代旧记忆；
+           确认入库在单一 SQLite 事务内原子完成，仅 Pending Review 草案允许确认一次。
+    end note
+
+    note right of Discarded
+        草案生命周期结束，不再参与检索；
+        包括确认复用旧经验后关闭草案与人工主动丢弃。
+    end note
