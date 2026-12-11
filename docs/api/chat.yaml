@@ -5,7 +5,10 @@ paths:
         - 排障对话
       operationId: sendTroubleshootingMessage
       summary: 提交问题或追问
-      description: Operator、Admin 可用。新问题建会话，追问沿用服务端绑定的上下文和发起人权限。节点与事件同时提供时须匹配。前端提交自然语言；服务端在权限内只读诊断，涉及状态变更时生成待审批计划。
+      description: |
+        Operator、Admin 可提交集群状态查询或排障问题。对选定节点主动发起排障时，服务端为该节点创建新故障事件，将首条消息作为关联诊断会话的初始上下文。
+        从已有故障页提问时关联该事件。追问沿用原会话的上下文和发起人权限。节点与事件同时提供时须匹配。
+        服务端在权限内只读诊断，涉及状态变更时生成待审批计划。
       requestBody:
         required: true
         content:

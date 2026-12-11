@@ -109,7 +109,12 @@ paths:
         - 长期记忆
       operationId: confirmMemoryDraft
       summary: 确认草案并提交轻度编辑
-      description: Operator、Admin 可用。memory_id 与 version 标识所审草案。有命中时提交服务端给出的关联条目及所审版本。服务端在单个事务内校验草案和关联条目；无命中则新增，原样复用则更新原条目统计，修复内容改变则发布新版、替代旧版。已处理草案拒绝重复确认。若关联版本失效，返回冲突供重新审阅；显式选择独立入库时仅发布本草案，不改动旧记忆。命中关系及变更事实由服务端核实。
+      description: |
+        Operator、Admin 可用。服务端在同一事务中校验所审草案的 memory_id、version 和 PendingReview 状态，并按审阅者的决定写入。已处理的草案拒绝重复确认。
+        省略 decision 或选择 Create 时，草案独立发布为 Active，已有记忆保持不变。
+        选择 Reuse 时，递增所选 Active 记忆的 hit_count、刷新 last_verified_at，并将草案置为 Discarded。
+        选择 Replace 时，将草案发布为新版 Active 记忆，并将所选旧记忆置为 Superseded。
+        Reuse 和 Replace 都须指定已审目标的 ID 和版本。目标版本变更或已非 Active 时返回冲突，供审阅者重新核对或选择独立新增。命中历史记忆和人工微调均不会触发自动替代。
       requestBody:
         required: true
         content:
@@ -308,19 +313,25 @@ components:
         - $ref: '#/components/schemas/MemoryVersion'
         - $ref: '#/components/schemas/MemoryContentFields'
       properties:
+        decision:
+          type: string
+          enum: [Create, Reuse, Replace]
+          default: Create
         reviewed_memory_id:
           $ref: ./common.yaml#/components/schemas/Uuid
         reviewed_memory_version:
           $ref: ./common.yaml#/components/schemas/Version
-        confirm_as_independent:
-          type: boolean
-          default: false
-          description: 旧记忆已变更、需人工复核时，可显式选择将草案独立入库。
-      dependentRequired:
-        reviewed_memory_id:
-          - reviewed_memory_version
-        reviewed_memory_version:
-          - reviewed_memory_id
+      if:
+        required: [decision]
+        properties:
+          decision:
+            enum: [Reuse, Replace]
+      then:
+        required: [reviewed_memory_id, reviewed_memory_version]
+      else:
+        properties:
+          reviewed_memory_id: false
+          reviewed_memory_version: false
       unevaluatedProperties: false
     MemoryConfirmation:
       type: object

@@ -272,16 +272,15 @@ components:
             $ref: '#/components/schemas/ProbeDifference'
     IncidentSummary:
       type: object
+      description: 漂移触发的事件须返回基线、规则、连续漂移次数和最近一次观测时间。主动排障可仅凭用户描述创建事件，尚无漂移时省略这些字段。
       allOf:
         - $ref: '#/components/schemas/IncidentVersion'
+      dependentRequired:
+        drift_count: [manifest_id, rule_key, last_seen_at]
       required:
         - node_id
-        - manifest_id
-        - rule_key
         - status
         - opened_at
-        - last_seen_at
-        - drift_count
       properties:
         node_id:
           $ref: ./common.yaml#/components/schemas/Uuid
@@ -295,6 +294,7 @@ components:
           $ref: ./common.yaml#/components/schemas/UtcMillis
         last_seen_at:
           $ref: ./common.yaml#/components/schemas/UtcMillis
+          description: 最近一次观测到漂移的时间。
         drift_count:
           type: integer
           minimum: 1
@@ -302,12 +302,14 @@ components:
       type: object
       allOf:
         - $ref: '#/components/schemas/IncidentSummary'
+      dependentRequired:
+        drift_count: [latest_observation]
       required:
-        - latest_observation
         - matched_memories
       properties:
         latest_observation:
           $ref: '#/components/schemas/Observation'
+          description: 漂移事件返回最新探测快照。主动排障尚无快照时省略。
         matched_memories:
           type: array
           items:
