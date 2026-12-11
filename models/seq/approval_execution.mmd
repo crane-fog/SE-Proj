@@ -11,16 +11,15 @@ sequenceDiagram
 
     Adm->>Exec: 打开待审批故障详情（查看告警、命中记忆、脱敏轨迹与计划版本）
     loop 审阅期间每次驳回或微调当前版本
-        alt Operator / Admin 附约束驳回重规划或交互式排障对话 (UC-16)
+        alt Operator / Admin 附约束驳回重规划 (UC-16)
             Op->>Exec: 提交计划版本及约束反馈，驳回当前计划
             Exec->>DB: 仅当指定版本仍为 Pending 时原子置为 Rejected
             alt 已驳回
                 DB-->>Exec: 驳回成功
-                Exec->>Diag: 携带新约束重新规划（只读查询仍经 UC-13 审查与 UC-14 脱敏）
-                Diag->>Gate: 静态安全审查新修复方案
-                Gate-->>Diag: 通过审查
-                Diag->>DB: 生成新版本号 Pending 计划，事件保持 Pending Approval
-                Diag-->>Exec: 返回新版计划
+                Exec->>Diag: resumeWithRejection(constraint) 唤醒原 DiagnosisSession（保留上下文、重置轮数，将驳回约束作为 propose_remediation_plan 工具返回）
+                Diag->>Gate: evaluatePlanStaticSafety(commands) 静态安全审查新修复方案
+                Gate-->>Diag: 返回全量 List<SecurityDecision>（均通过审查）
+                Diag->>DB: submitPlan(rootCause, actions) 生成新版本号 Pending 计划，会话挂起，事件保持 Pending Approval
             else 指定版本已失效
                 DB-->>Exec: 未更新
                 Exec-->>Op: 驳回未生效，请刷新
@@ -49,6 +48,7 @@ sequenceDiagram
         Exec-->>Adm: 拒绝执行并提示“计划状态已过时，请刷新”
     else 校验通过（有效 Pending 计划）
         DB-->>Exec: 原子更新计划为 Approved、事件为 Executing，写入审批审计日志
+        Exec->>Diag: completeWithApproval(plan) 回传批准结果并结束原诊断会话
         Exec->>Node: 执行前轻量级只读状态预检 (UC-07)
         alt 预检发现节点已自行恢复期望状态
             Node-->>Exec: 实际态已满足基线
@@ -98,7 +98,7 @@ sequenceDiagram
                     Exec->>DB: 记录执行结果 Completed、复检收敛，事件流转为 Resolved，触发 UC-17 记忆蒸馏
                 else 复检仍存在漂移
                     Node-->>Exec: 仍偏离期望状态
-                    Exec->>DB: 记录执行结果 Completed 及复检差异，事件置为 Escalated（未关闭），提示重新诊断或转人工
+                    Exec->>DB: 记录执行结果 VerificationFailed 及复检差异，事件置为 Escalated（未关闭），提示重新诊断或转人工
                 end
             end
         end
