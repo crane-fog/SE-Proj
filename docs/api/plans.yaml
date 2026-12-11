@@ -31,7 +31,7 @@ paths:
       operationId: approveRemediationPlan
       summary: Admin 批准所审版本并登记执行任务
       description: |
-        服务端校验 Admin 权限，在同一事务中校验所审计划仍为 Pending，更新计划和故障状态并写入 Outbox。
+        服务端校验 Admin 权限，在同一事务中校验所审计划仍为 Pending，更新计划和故障状态并写入 Outbox。批准成功后通知原诊断会话结束。
         同一请求标识与相同参数重试时返回原受理结果及原执行 ID。复用标识但改变参数，或用新标识批准已失效的版本，均返回业务错误。
         客户端使用执行 ID 查询后台进展。
       requestBody:
@@ -60,7 +60,7 @@ paths:
       operationId: rejectRemediationPlan
       summary: Operator 或 Admin 附约束驳回计划并请求重新规划
       description: |
-        服务端对指定 Pending 版本进行条件更新，记录约束并登记重新规划任务。
+        服务端将所审 Pending 版本置为 Rejected，记录约束并登记重新规划任务。重规划时以驳回约束唤醒原诊断会话，沿用已有上下文并重置本轮计数。
         重试时复用同一请求标识及原参数，返回原受理结果。用户可通过故障详情查看后续生成的新计划或重规划失败状态。
         同键不同参数、所审版本过时均返回业务错误。
       requestBody:

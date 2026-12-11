@@ -34,9 +34,11 @@ JSON 字段采用 `snake_case`，资源 ID 与幂等请求 ID 使用 UUID 字符
 
 读取请求用 query 参数的 schema 描述标识或筛选条件，例如 `GET /api/v1/plans/detail?plan_id=<uuid>`。写请求直接提交到固定业务路径，例如 `POST /api/v1/plans/approve`。请求体用 OpenAPI `allOf` 组合目标计划、版本和幂等标识，线上发送一个扁平 JSON 对象。
 
-批准、激活基线及驳回重规划携带稳定的 `request_id`。重试使用同一标识及原参数，返回原受理结果；相同标识与不同参数的组合构成冲突。计划操作绑定所审计划及版本；基线激活绑定基线版本和有效试运行记录；确认草案时校验草案版本，以及存在关联记忆时用户所审的旧记忆版本。批准成功返回 `execution_id`，供客户端读取执行进展。
+批准、激活基线及驳回重规划携带稳定的 `request_id`。重试使用同一标识及原参数，返回原受理结果。相同标识与不同参数的组合构成冲突。计划操作绑定所审计划及版本，基线激活绑定基线版本和有效试运行记录。批准成功返回 `execution_id`，供客户端读取执行进展。
 
-依据见[概要设计](./high_level_design.md#4-接口设计)、[SRS v1.2 变更记录](./srs_change_record.md#v12)及[数据库接口协同清单](https://github.com/crane-fog/SE-Proj/blob/design/database/docs/design_database.md#L381-L396)。
+确认记忆草案时校验所审草案版本，默认作为独立记忆新增。审阅者选择复用或替代时，须指定一条有效记忆并提交所审版本。该目标的状态或版本已变化时，返回冲突供重新审阅。
+
+依据见[概要设计](./high_level_design.md#4-接口设计)、[SRS 变更记录](./srs_change_record.md)及[数据库接口协同清单](https://github.com/crane-fog/SE-Proj/blob/design/database/docs/design_database.md#L381-L396)。
 
 ### SSH 节点首次纳管与指纹变化
 
