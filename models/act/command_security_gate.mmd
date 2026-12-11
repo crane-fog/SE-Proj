@@ -12,7 +12,8 @@ flowchart TD
         A5["执行 SSH 命令并捕获原始输出"]
         A6["获得安全净化后的上下文 / 入库文本"]
         A7{"只读命令的调用用途？"}
-        ReturnPlan(["向 UC-15 返回本条命令的只读结论<br/>供 Admin 审批新版计划"])
+        A8{"变更命令的调用用途？"}
+        ReturnPlan(["向 UC-15 返回本条命令的审查结论（READ_ONLY / MUTATING）<br/>供 Admin 审批新版计划"])
         EndOk(["结束"])
     end
 
@@ -55,7 +56,9 @@ flowchart TD
     C4 -- "DESTRUCTIVE" --> C7
     C7 --> D1
     C4 -- "MUTATING" --> C6
-    C6 --> A4
+    C6 --> A8
+    A8 -- "诊断 / 对话查询" --> A4
+    A8 -- "Admin 微调计划" --> ReturnPlan
     C4 -- "READ_ONLY" --> C5
     C5 --> A7
     A7 -- "诊断 / 对话查询" --> A5
@@ -72,6 +75,6 @@ flowchart TD
 
     class Start,EndOk,ReturnPlan startend
     class A2,A3,A4,A5,A6,B1,C1,C6,D2 action
-    class A1,A7,B2,C2,C4 decision
+    class A1,A7,A8,B2,C2,C4 decision
     class B3,C3,C7,D1 err
     class C5 ok

@@ -27,7 +27,7 @@
 | 分析类                | 核心职责                                                                                                                                                            | 协作者                                                                                                                           |
 | :-------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------ | :------------------------------------------------------------------------------------------------------------------------------- |
 | `LLMConfigPolicy`     | 管理 OpenAI 兼容端点、诊断/审查模型、`max_turns`、并发诊断上限、SSH 超时及自定义脱敏规则，通过凭据 ID 在运行时向 `InfraGovernance` 获取解密后的 API Key。                                                        | `EncryptedCredential`、`ReconciliationScheduler`、`DiagnosisSession`、`CommandSecurityGate`、`SecretRedactor`、`MemoryDistiller` |
-| `CommandSecurityGate` | 对动态候选命令及 `Admin` 微调命令执行双层校验（静态硬拦截 `DESTRUCTIVE` 并由 `matchStaticDestructive(cmd)` 直接返回 `SecurityDecision` + 独立审查智能体语义分级，异常 Fail-Closed）；对候选修复计划提供 `evaluatePlanStaticSafety(commands)` 逐条静态审查并返回全量命令的 `List~SecurityDecision~`；微调中的 `READ_ONLY` 命令返回审查结论供审批。 | `LLMConfigPolicy`、`SecurityDecision`、`AuditLog`、`DiagnosisSession`、`RemediationExecutor`                                     |
+| `CommandSecurityGate` | 对动态候选命令及 `Admin` 微调命令执行双层校验（静态硬拦截 `DESTRUCTIVE` 并由 `matchStaticDestructive(cmd)` 直接返回 `SecurityDecision` + 独立审查智能体语义分级，异常 Fail-Closed）；对候选修复计划提供 `evaluatePlanStaticSafety(commands)` 逐条静态审查并返回全量命令的 `List~SecurityDecision~`；微调中的 `READ_ONLY` / `MUTATING` 命令返回审查结论供审批。 | `LLMConfigPolicy`、`SecurityDecision`、`AuditLog`、`DiagnosisSession`、`RemediationExecutor`                                     |
 | `SecurityDecision`    | 封装单条命令的安全分级（`READ_ONLY` / `MUTATING` / `DESTRUCTIVE`）、判定层级与结构化拒绝原因。                                                                      | `CommandSecurityGate`、`DiagnosticStep`、`RemediationAction`                                                                     |
 | `SecretRedactor`      | 在 SSH 输出、诊断上下文、现场快照及记忆草案外发或落盘前，掩码凭据为 `[REDACTED_SECRET]` 并截断超长输出。                                                            | `LLMConfigPolicy`、`DiagnosisSession`、`RemediationExecutor`、`MemoryDistiller`                                                  |
 
@@ -54,7 +54,7 @@
 
 ### 2. 状态图
 
-- **故障事件状态图**（[`state/incident.mmd`](./state/incident.mmd)）：刻画 `Incident` 在 `Open`、`Diagnosing`、`PendingApproval`、`Executing`、`Escalated` 与 `Resolved` 间的完整流转，覆盖逻辑键去重、LLM 故障降级、复检仍漂移后的人工选择，以及通过 `ProbeRecovery` 统一汇合周期探测恢复回调（自动关闭且不触发蒸馏）。
+- **故障事件状态图**（[`state/incident.mmd`](./state/incident.mmd)）：刻画 `Incident` 在 `Open`、`Diagnosing`、`PendingApproval`、`Executing`、`Escalated` 与 `Resolved` 间的完整流转，覆盖逻辑键去重、LLM 故障降级、复检仍漂移统一置为 `Escalated` 并由 `Escalated --> Open` 统一触发重新诊断，以及通过 `ProbeRecovery` 统一汇合周期探测恢复回调（自动关闭且不触发蒸馏）。
 - **诊断会话状态图**（[`state/diagnosis_session.mmd`](./state/diagnosis_session.mmd)）：刻画 `DiagnosisSession` 在 `Running`、`WaitingApproval`、`Completed` 与 `Aborted` 间的生命周期，覆盖自动漂移与主动交互式排障双入口、单步 `DiagnosticStep` 记录与 `propose_remediation_plan` 全量静态审查（`evaluatePlanStaticSafety`）拦截修正、提交 `Pending` 计划后挂起并释放诊断名额、批准后结束会话（`completeWithApproval`）或附约束驳回后沿用上下文并重置单周期轮数恢复会话（`resumeWithRejection`），以及轮数超限（`abortOnLimit`）、LLM 故障、探测自愈与交互式纯问答结束路径。
 - **修复计划状态图**（[`state/remediation_plan.mmd`](./state/remediation_plan.mmd)）：刻画 `RemediationPlan` 的 4 个顶层状态（`Pending`、`Approved`、`Rejected`、`Superseded`）与 `Approved` 内部 13 个执行子状态（从 `Queued`、`PreChecking`、`Running`、`Verifying` 到各终态及 `TimeoutUncertain` → `ManualReview` → `UncertainClosed`），覆盖防过时审批、Outbox 唯一 `executionId`、单节点互斥锁、`fencing token`、Fail-Fast 与超时节点隔离人工核查。
 - **长期记忆状态图**（[`state/memory_record.mmd`](./state/memory_record.mmd)）：刻画 `MemoryRecord` 在 `PendingReview`、`Active`、`Superseded`、`Archived` 与 `Discarded` 间的生命周期，明确仅 `Active` 参与 `search_memory()` 检索（检索内部同时匹配 `symptomKeywords` 与 `scopeTags`，不递增 `hit_count`）；`isModified=true` 仅作为低置信度替代建议供人工参考，支持独立新增共存、复用既有记忆递增 `hit_count`、人工显式指定替代目标或零副作用丢弃。
@@ -72,7 +72,7 @@
 ### 4. 活动图
 
 - **`UC-05 / UC-06` 声明式 YAML 基线编写、试运行与激活**（[`act/manifest_lifecycle.mmd`](./act/manifest_lifecycle.mmd)）：覆盖草稿编写至首次激活流程，包含 YAML 安全解析与 Schema 校验、绑定版本与有效期的参数化只读试运行（区分采集失败与有效漂移差异），以及单事务幂等激活、幂等调度注册与后台周期/启动调度恢复。
-- **`UC-13 / UC-14` 双层命令安全审查关卡与密钥脱敏**（[`act/command_security_gate.mmd`](./act/command_security_gate.mmd)）：刻画内置预定义探针绕过、第一层静态确定性 `DESTRUCTIVE` 硬拦截与第二层独立审查智能体语义分级（异常 Fail-Closed）；明确 `READ_ONLY` 按用途分流——诊断/对话查询执行 SSH 并脱敏，`Admin` 微调计划则直接向 `UC-15` 返回只读结论。
+- **`UC-13 / UC-14` 双层命令安全审查关卡与密钥脱敏**（[`act/command_security_gate.mmd`](./act/command_security_gate.mmd)）：刻画内置预定义探针绕过、第一层静态确定性 `DESTRUCTIVE` 硬拦截与第二层独立审查智能体语义分级（异常 Fail-Closed）；明确 `READ_ONLY` 与 `MUTATING` 均按调用用途分流——诊断/对话查询中仅 `READ_ONLY` 执行 SSH 并脱敏、`MUTATING` 拦截提示提交计划，`Admin` 微调计划中合法的 `READ_ONLY` 与 `MUTATING` 均向 `UC-15` 返回审查结论供审批新版计划。
 - **`UC-15 / UC-16` 修复计划人机协同审批、预检、Fail-Fast 与复检收敛**（[`act/remediation_hitl.mmd`](./act/remediation_hitl.mmd)）：与修复计划状态图逐态对齐，覆盖驳回重规划、微调重审、审批写 Outbox、按 `executionId` 抢占单节点互斥锁与执行权保护、预检及步间前提/网关 `fencing token` 校验、Fail-Fast、超时节点隔离人工核查解锁，以及复检收敛后去重触发 `UC-17` 蒸馏。
 
 ---

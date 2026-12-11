@@ -52,8 +52,12 @@ sequenceDiagram
                             alt 第一层静态规则命中确定性 DESTRUCTIVE（matchStaticDestructive 返回拒绝判定）
                                 Gate-->>Diag: 硬拦截并反馈具体拒绝点与命中规则（写高危审计）
                             else 第二层独立审查智能体语义分级
-                                alt 判定为 MUTATING / DESTRUCTIVE 或异常 Fail-Closed
-                                    Gate-->>Diag: 拒绝诊断阶段执行，提示改用只读命令或写入修复计划
+                                alt 判定为 DESTRUCTIVE（隐蔽破坏操作）
+                                    Gate-->>Diag: 全场景无条件硬拦截并写高危审计，反馈拒绝原因（禁止写入修复计划）
+                                else 判定为 MUTATING
+                                    Gate-->>Diag: 拒绝诊断阶段执行，提示改用只读命令或写入修复计划转人工审批
+                                else 审查服务异常或命令混淆 (Fail-Closed)
+                                    Gate-->>Diag: Fail-Closed 阻断无人值守执行并写高危审计，提示改用明确只读命令或转人工介入
                                 else 判定为 READ_ONLY
                                     Gate-->>Diag: 审查放行 READ_ONLY
                                     Diag->>Node: 通过 SSH 执行动态只读诊断命令

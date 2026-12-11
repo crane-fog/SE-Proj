@@ -5,7 +5,6 @@ stateDiagram-v2
 
     Open --> Diagnosing : 获得单节点锁与全局诊断名额<br/>[已排队且 LLM 可用]<br/>/ 启动 DiagnosisSession 并组装初始上下文
     Open --> Escalated : 调度时 LLM 不可用或超时<br/>[已排队]<br/>/ 退出队列、记录降级日志、持续告警并转人工
-    Open --> Open : Operator 或 Admin 选择重新诊断<br/>[执行后复检仍漂移，正等待选择]<br/>/ 将当前事件重新排队
     Open --> Escalated : Operator 或 Admin 选择人工接手<br/>/ 取消当前事件的排队（如有）并记录接手人
 
     Diagnosing --> Diagnosing : 执行单轮 ReAct 推理与工具调用<br/>[turnCount < maxTurns]<br/>/ 按需调用 search_memory 或经审查放行执行只读 SSH 并脱敏追加上下文
@@ -17,9 +16,9 @@ stateDiagram-v2
 
     Executing --> Resolved : 执行前只读预检发现已自愈<br/>/ 中止下发并自动关闭（无修复动作，不蒸馏）
     Executing --> Resolved : 全部命令成功且基线复检通过<br/>/ 标记已解决并触发 UC-17 记忆蒸馏草案
-    Executing --> Escalated : 预检前提偏移、Fail-Fast 失败或 SSH 执行超时<br/>/ 停止后续命令，保留脱敏结果与快照，进入人工核查<br/>（不自动回滚，超时严禁自动重试）
-    Executing --> Open : 全部命令完成但基线复检仍漂移<br/>/ 展示差异，保留当前事件，等待人工选择
+    Executing --> Escalated : 预检前提偏移、Fail-Fast 失败、SSH 执行超时或复检仍漂移<br/>/ 保留脱敏结果、快照或复检差异，置为 Escalated 等待人工核查或重新诊断<br/>（不自动回滚，超时严禁自动重试）
 
+    Escalated --> Open : Operator 或 Admin 选择重新诊断<br/>[复检仍漂移或人工核查后决定重诊]<br/>/ 将当前事件重新入队等待诊断调度
     Escalated --> Resolved : 人工核查并确认基线已恢复<br/>/ 记录核查结论及实际修复步骤<br/>[有已验证的修复记录] 触发 UC-17 记忆蒸馏草案
 
     state "周期探测器（恢复处理）" as ProbeRecovery
@@ -34,7 +33,8 @@ stateDiagram-v2
     note right of Open
         同一逻辑故障键 (node_id, manifest_id, rule_key)
         最多存在一个未关闭事件。执行后复检仍漂移时，
-        只有选择重新诊断才将该事件重新排队。
+        事件统一先置为 Escalated，仅当人工选择重新诊断时
+        由 Escalated 重新入队回到 Open。
     end note
 
     note right of PendingApproval

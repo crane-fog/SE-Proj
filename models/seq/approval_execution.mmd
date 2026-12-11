@@ -98,7 +98,7 @@ sequenceDiagram
                     Exec->>DB: 记录执行结果 Completed、复检收敛，事件流转为 Resolved，触发 UC-17 记忆蒸馏
                 else 复检仍存在漂移
                     Node-->>Exec: 仍偏离期望状态
-                    Exec->>DB: 记录执行结果 Completed 及复检差异，事件置为 Escalated（未关闭），提示重新诊断或转人工
+                    Exec->>DB: 记录执行结果 VerificationFailed 及复检差异，事件置为 Escalated（未关闭），提示重新诊断或转人工
                 end
             end
         end
