@@ -1,16 +1,16 @@
 # 数据库设计
 
-依据：Issue #38、SRS v1.2、概要设计与 ADR-01/03/04。SQLite 为唯一数据库，Goose 负责迁移，GORM 负责访问。交付不包含 HTTP 接口或服务端业务实现。
+依据：Issue #38、SRS v1.3、概要设计与 ADR-01/03/04。SQLite 为唯一数据库，Goose 负责迁移，GORM 负责访问。交付不包含 HTTP 接口或服务端业务实现。
 
 ## 1. 整体结构与约定
 
-20 张表按基础设施（用户、凭据、节点、基线与探测）、安全策略、故障诊断与修复执行、长期记忆、审计划分。用户/节点/基线 → 事件 → 会话/计划 → 执行/逐步结果构成证据链；Outbox 与节点运行态承载可靠调度及隔离；记忆关联来源事件和命中会话。
+21 张表按基础设施（用户、凭据、节点、基线与探测）、安全策略、故障诊断与修复执行、长期记忆、审计划分。用户/节点/基线 → 事件 → 会话/计划 → 执行/逐步结果构成证据链；Outbox 与节点运行态承载可靠调度及隔离；记忆关联来源事件和命中会话。
 
 采用关系表保存身份、状态和引用，JSON 仅用于变长证据、规则、标签与任务参数。不采用一张通用 JSON 表，避免失去外键和业务唯一性；不把每个证据键拆表，控制课程项目规模。YAML 原文按版本保留，便于预检和试运行绑定准确内容。
 
 - 所有 ID 为应用生成的 UUID 字符串；时间为 UTC Unix 毫秒 INTEGER，API 序列化格式需与接口成员确认。表中的时间不自动更新，由服务端在同一事务写入。
 - 字段 SQL 定义中的 NOT NULL 表示必填；其余可为空，NULL 表示未发生/未知，不以空字符串冒充关联 ID。布尔为 0/1。
-- SQLite 最低 3.38，需 JSON 函数。每条连接启用 `foreign_keys=ON`、`busy_timeout=5000`；启动时在事务外设置 WAL。Goose 默认事务执行 Up/Down；禁止 GORM AutoMigrate 覆盖本迁移。
+- SQLite 最低 3.38，需 JSON 函数。每条连接启用 `foreign_keys=ON`、`busy_timeout=5000`；启动时在事务外设置 WAL。在线备份不得仅复制主数据库文件，须采用 SQLite 一致性备份或停写后完整保存主库与 WAL。Goose 默认事务执行 Up/Down；禁止 GORM AutoMigrate 覆盖本迁移。
 - 外键默认 NO ACTION，不级联删除历史证据；账号停用、节点移除、基线删除采用逻辑状态。凭据轮换原地替换密文，删除须确认无引用。生产禁止直接运行破坏性的 Down。
 - 启动时由应用生成管理员密码哈希与密钥，不在迁移中写默认密码、API Key 或主密钥。节点凭据须为 SSH 类型，模型凭据须为 LLM 类型，由服务端验证。
 - 命令模板禁止内嵌明文秘密；输出、快照、错误、审计及记忆落盘前必须脱敏。审计触发器防普通 UPDATE/DELETE，不声称防有数据库文件权限的宿主机管理员篡改；文件权限与备份由部署层保障。
@@ -126,8 +126,8 @@ SQL 定义同时给出类型、默认值与单字段约束；表级外键、组�
 | 字段 | 类型及约束 | 说明 |
 | --- | --- | --- |
 | `id` | `TEXT NOT NULL PRIMARY KEY` | 探测 ID |
-| `manifest_id` | `TEXT NOT NULL` | 基线 ID |
-| `manifest_version` | `INTEGER NOT NULL` | 探测所用版本 |
+| `manifest_id` | `TEXT` | 基线 ID |
+| `manifest_version` | `INTEGER` | 探测所用版本 |
 | `node_id` | `TEXT NOT NULL` | 目标节点 |
 | `purpose` | `TEXT NOT NULL CHECK(purpose IN ('DryRun','Periodic','PreCheck','Verify','Manual'))` | 探测用途 |
 | `status` | `TEXT NOT NULL CHECK(status IN ('Succeeded','Failed','Timeout'))` | 采集结果；成功不等于收敛 |
@@ -146,12 +146,14 @@ SQL 定义同时给出类型、默认值与单字段约束；表级外键、组�
 | --- | --- | --- |
 | `id` | `TEXT NOT NULL PRIMARY KEY` | 故障 ID |
 | `node_id` | `TEXT NOT NULL` | 目标节点 |
-| `manifest_id` | `TEXT NOT NULL` | 基线 ID |
-| `rule_key` | `TEXT NOT NULL` | 基线中稳定规则标识 |
+| `source` | `TEXT NOT NULL DEFAULT 'Drift' CHECK(source IN ('Drift','Interactive'))` | 事件来源；漂移去重仅适用于 Drift |
+| `manifest_id` | `TEXT` | 关联真实基线；交互事件可空 |
+| `rule_key` | `TEXT` | 漂移规则键；交互事件可空 |
+| `initial_message` | `TEXT` | 脱敏人工输入，作为初始上下文 |
 | `status` | `TEXT NOT NULL DEFAULT 'Open' CHECK(status IN ('Open','Diagnosing','PendingApproval','Executing','Escalated','Resolved'))` | 事件状态 |
 | `version` | `INTEGER NOT NULL DEFAULT 1 CHECK(version > 0)` | 并发更新版本 |
 | `drift_count` | `INTEGER NOT NULL DEFAULT 1 CHECK(drift_count > 0)` | 累计漂移观测次数 |
-| `latest_probe_id` | `TEXT NOT NULL REFERENCES probe_runs(id)` | 最新观测 |
+| `latest_probe_id` | `TEXT REFERENCES probe_runs(id)` | 最新观测；交互事件尚无探测时可空 |
 | `opened_at` | `INTEGER NOT NULL` | 首次发生时间 |
 | `last_seen_at` | `INTEGER NOT NULL` | 最近漂移时间 |
 | `resolved_at` | `INTEGER` | 关闭时间 |
@@ -164,14 +166,16 @@ SQL 定义同时给出类型、默认值与单字段约束；表级外键、组�
 | 字段 | 类型及约束 | 说明 |
 | --- | --- | --- |
 | `id` | `TEXT NOT NULL PRIMARY KEY` | 会话 ID |
-| `incident_id` | `TEXT REFERENCES incidents(id)` | 关联事件，独立对话可空 |
+| `incident_id` | `TEXT NOT NULL REFERENCES incidents(id)` | 必填关联事件；人工对话也创建事件 |
 | `node_id` | `TEXT NOT NULL REFERENCES nodes(id)` | 目标节点 |
-| `mode` | `TEXT NOT NULL CHECK(mode IN ('Automatic','Replan','Interactive'))` | 会话模式 |
+| `mode` | `TEXT NOT NULL CHECK(mode IN ('Automatic','Interactive'))` | 原始触发模式；驳回恢复原会话 |
 | `initiated_by` | `TEXT REFERENCES users(id)` | 人工发起者，自动任务为空 |
-| `status` | `TEXT NOT NULL CHECK(status IN ('Queued','Running','Completed','Cancelled','Failed'))` | 会话状态 |
+| `status` | `TEXT NOT NULL CHECK(status IN ('Queued','Running','WaitingApproval','Completed','Cancelled','Failed'))` | 会话状态，含挂起等待审批 |
+| `context_json` | `TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(context_json) AND json_type(context_json) = 'array')` | 可恢复的脱敏有序会话上下文 |
+| `pending_tool_call_id` | `TEXT` | 等待审批的计划提交工具调用 ID |
 | `constraints_text` | `TEXT` | 脱敏驳回约束或用户问题 |
 | `root_cause` | `TEXT` | 脱敏根因摘要 |
-| `turn_count` | `INTEGER NOT NULL DEFAULT 0 CHECK(turn_count >= 0)` | 已执行轮数 |
+| `turn_count` | `INTEGER NOT NULL DEFAULT 0 CHECK(turn_count >= 0)` | 当前规划周期轮数，驳回恢复重置为 0 |
 | `max_turns` | `INTEGER NOT NULL CHECK(max_turns > 0)` | 启动时冻结轮数上限 |
 | `created_at` | `INTEGER NOT NULL` | 创建时间 |
 | `finished_at` | `INTEGER` | 结束时间 |
@@ -185,12 +189,10 @@ SQL 定义同时给出类型、默认值与单字段约束；表级外键、组�
 | `id` | `TEXT NOT NULL PRIMARY KEY` | 步骤 ID |
 | `session_id` | `TEXT NOT NULL REFERENCES diagnosis_sessions(id)` | 所属会话 |
 | `step_no` | `INTEGER NOT NULL CHECK(step_no > 0)` | 会话内序号 |
-| `hypothesis` | `TEXT` | 诊断推理摘要 |
-| `candidate_command` | `TEXT` | 脱敏候选命令 |
-| `security_level` | `TEXT CHECK(security_level IN ('READ_ONLY','MUTATING','DESTRUCTIVE'))` | 安全分级，未判定为空 |
-| `review_layer` | `TEXT CHECK(review_layer IN ('Static','LLM'))` | 审查层 |
-| `rejection_reason` | `TEXT` | 拒绝或审查异常原因 |
-| `redacted_output` | `TEXT` | 脱敏输出 |
+| `thought` | `TEXT` | 必要的诊断摘要 |
+| `completion` | `TEXT` | 脱敏模型返回文本 |
+| `tool_calls_json` | `TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(tool_calls_json) AND json_type(tool_calls_json) = 'array')` | 本轮有序工具调用与逐命令审查结果数组 |
+| `redacted_observation` | `TEXT` | 本轮脱敏观测摘要 |
 | `created_at` | `INTEGER NOT NULL` | 记录时间 |
 
 ### `plans`
@@ -289,7 +291,7 @@ SQL 定义同时给出类型、默认值与单字段约束；表级外键、组�
 | `fencing_token` | `INTEGER NOT NULL DEFAULT 0 CHECK(fencing_token >= 0)` | 每次抢占递增 |
 | `owner_task_id` | `TEXT REFERENCES outbox_tasks(id)` | 当前锁拥有者任务 |
 | `lease_until` | `INTEGER` | 互斥租约截止时间 |
-| `isolated_execution_id` | `TEXT REFERENCES executions(id)` | 明确失败或结果未知的执行；非空阻止冲突任务，租约失效也不清除 |
+| `isolated_execution_id` | `TEXT REFERENCES executions(id)` | 结果未知的执行；非空阻止冲突任务，租约失效也不清除 |
 | `isolation_reason` | `TEXT` | 隔离原因 |
 | `updated_at` | `INTEGER NOT NULL` | 更新时间 |
 
@@ -324,7 +326,8 @@ SQL 定义同时给出类型、默认值与单字段约束；表级外键、组�
 | `root_cause` | `TEXT NOT NULL` | 脱敏根因摘要 |
 | `remediation_steps_json` | `TEXT NOT NULL CHECK(json_valid(remediation_steps_json) AND json_type(remediation_steps_json) = 'array')` | 已验证修复步骤数组 |
 | `scope_tags_json` | `TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(scope_tags_json) AND json_type(scope_tags_json) = 'array')` | 适用范围标签数组 |
-| `matched_memory_id` | `TEXT REFERENCES memories(id)` | 命中旧经验，未命中为空 |
+| `decision` | `TEXT CHECK(decision IN ('Add','Reuse','Supersede'))` | 人工入库动作；未确认时为空 |
+| `target_memory_id` | `TEXT REFERENCES memories(id)` | 人工指定复用/替代的旧记忆；Add 时为空 |
 | `superseded_by` | `TEXT UNIQUE REFERENCES memories(id)` | 替代版本 ID |
 | `is_modified` | `INTEGER NOT NULL DEFAULT 0 CHECK(is_modified IN (0,1))` | 相对旧经验是否修改；服务端根据已验证修复维护 |
 | `version` | `INTEGER NOT NULL DEFAULT 1 CHECK(version > 0)` | 审阅、编辑乐观锁 |
@@ -363,20 +366,38 @@ SQL 定义同时给出类型、默认值与单字段约束；表级外键、组�
 | `detail_json` | `TEXT NOT NULL CHECK(json_valid(detail_json) AND json_type(detail_json) = 'object')` | 脱敏审计详情 |
 | `created_at` | `INTEGER NOT NULL` | 发生时间 |
 
+### `memory_references`
+
+草案与多条历史记忆的引用关系。
+
+| 字段 | 类型及约束 | 说明 |
+| --- | --- | --- |
+| `memory_id` | `TEXT NOT NULL REFERENCES memories(id)` | 所属记忆 ID |
+| `referenced_memory_id` | `TEXT NOT NULL REFERENCES memories(id)` | 引用历史记忆 ID；引用不代表替代 |
+
 ## 3. 约束与事务边界
 
 数据库负责外键、枚举、JSON 顶层类型、非负值和唯一性；权限、合法状态迁移、不可变内容、跨表业务一致性由服务端事务保证。JSON 内部 Schema 仍须应用验证。本迁移不把业务状态机硬编码成触发器。
 
 1. **基线创建与激活**：同一事务插入 manifests 和 manifest_versions；循环引用是延迟外键，提交前两行必须齐全。编辑时追加版本，禁止更新旧内容；修改目标节点应新建基线。激活校验权限、当前版本、完整成功的 DryRun、目标和有效期，原子写 Active、激活幂等键及 RegisterSchedule Outbox。后台按基线 ID/版本幂等注册并更新 schedule_status；进程启动重新核对实际调度，不能仅依赖 Ready。
 2. **故障去重与恢复**：`ux_incidents_unresolved` 保证同节点/基线/规则最多一条未关闭事件。并发插入冲突后读取原事件并更新观测。probe 必须属于相同节点/基线。周期恢复仅关闭允许自愈的事件，作废 Pending 计划、取消诊断/排队任务；Executing 以及仍需异常核查的 Escalated 不得自动关闭。
-3. **驳回与微调**：用 `WHERE id=? AND version=? AND status='Pending'` 条件更新并检查影响行数。驳回、约束、审计和 Replan Outbox 同事务提交。微调先安全审查候选，再在事务中将旧版 Superseded、插入新版及动作、绑定 replaced_by。新版本取该事件最大版本加一，并由唯一约束兜底。每计划至少一条连续编号动作；来源会话、替代计划必须属于同事件。旧版本的内容和动作不可再改。
-4. **批准**：服务端重新验证 Admin 权限、目标节点有效、计划 Pending 且版本匹配、动作完整及适用审查通过；同一事务将计划 Approved、事件 Executing，创建唯一 execution、Execute Outbox 和审计。重复 approval_request_id 返回原结果，但须核对原请求目标/参数相同。禁止根据客户端传入的命令直接执行。SQL 外键不替代上述权限与状态检查。
-5. **执行与隔离**：短事务条件领取任务及节点锁，同时递增 fencing_token；节点 isolated_execution_id 非空时拒绝冲突任务。令牌、任务租约和节点所有者联合校验；SSH 调用在事务外。每条下发前持久化 action_results 的 DispatchIntent，再验证执行权/前提；重启发现无确定结果的意图转 Uncertain，不重发。按 HLD §6.2，命令非零退出码（PartialFailed）和超时/失联结果未知均须在同一事务更新执行、事件、剩余 Skipped、节点隔离和审计，快照失败另记。隔离期间不得派发其他诊断或修复任务，允许专用只读人工核查探测。即使命令已确认结束或租约到期，也不能自动解除失败隔离；其他无隔离终态仅由拥有者释放锁。纯 SSH 无法由数据库实现远端 fencing，执行端校验能力由后端负责，不能声称数据库提供远端 exactly-once。
-6. **复检与人工核查**：全部命令成功且复检收敛才 Completed/Resolved，并原子写 Distill Outbox；有效观测仍漂移为 VerificationFailed/Escalated；采集失败为 VerificationUncertain/Escalated。用户主动重新诊断时用状态/版本条件将 Escalated 转 Open 并写 Diagnose 任务，隔离未解除时拒绝该操作。Admin 核查远端结束或未启动且有最新有效同节点/基线快照后，同事务保存 manual_reviews、按快照决定事件状态、条件清除本执行的隔离并写审计；未知执行置 UncertainClosed，明确失败执行保留 PartialFailed，不能抹掉失败结果或恢复原队列。
+3. **驳回与微调**：条件更新有效 Pending 版本。驳回、约束、审计和 Replan Outbox 同事务提交，任务引用原 session_id 和 pending_tool_call_id，不新建会话；将约束写为 propose_remediation_plan 的工具结果，恢复同一 context_json，turn_count 重置为 0，状态变为 Queued。diagnostic_steps.step_no 是全会话单调序号，不随重置归零。微调通过适用审查后原子替代计划，仍关联原会话。提交计划先逐条静态检查所有动作，保留全量判定，全部通过才挂起会话为 WaitingApproval；挂起释放运行名额和节点锁。
+4. **批准**：服务端重新验证 Admin 权限、目标节点有效、计划 Pending 且版本匹配、动作完整及适用审查通过；同一事务将计划 Approved、事件 Executing，原诊断会话 Completed 并记录工具完成结果，创建唯一 execution、Execute Outbox 和审计。重复 approval_request_id 返回原结果，但须核对原请求目标/参数相同。禁止根据客户端传入的命令直接执行。SQL 外键不替代上述权限与状态检查。
+5. **执行与隔离**：按最新 HLD §3.2（2026-12-12 已确认优先于 §6.2 残留旧句）执行。短事务领取 Outbox、节点锁并递增 fencing_token，SSH 在事务外执行。逐步先写 DispatchIntent，再校验执行权及前提后下发；重启发现未知结果不得重发。明确非零退出码时原子保存 PartialFailed、Escalated、后续 Skipped 和审计，并仅由拥有者释放节点锁，不设置隔离；节点可接受后续任务。超时/断连/执行权丢失导致结果未知时持久化 isolated_execution_id，租约到期不得解除。未知执行只能通过人工核查解除隔离。数据库令牌不能单独提供纯 SSH 远端 exactly-once 保证。
+6. **复检与人工核查**：全部命令成功且复检收敛才 Completed/Resolved，并原子写 Distill Outbox；有效观测仍漂移为 VerificationFailed/Escalated；采集失败为 VerificationUncertain/Escalated。用户主动重新诊断时用状态/版本条件将 Escalated 转 Open 并写 Diagnose 任务，隔离未解除时拒绝该操作。Admin 核查远端结束或未启动且有最新有效同节点快照（关联基线时还须匹配该基线）后，同事务保存 manual_reviews、按快照决定事件状态、条件清除本执行的隔离并写审计；未知执行置 UncertainClosed，明确失败执行保留 PartialFailed，不能抹掉失败结果或恢复原队列。
 
-   **无自动执行的人工修复**：LLM 降级等事件直接以 incident_id 保存 manual_reviews，execution_id 留空，不伪造计划/执行。服务端验证权限、事件版本、同节点/基线的成功最新快照，以及非空 execution_id 的事件归属。尚未确认远端结束或快照不足时只留证据，不关闭事件/解除隔离。确认恢复时，核查记录、事件 Resolved、审计及（有已验证修复步骤时）Distill Outbox 同事务提交；蒸馏幂等键使用 `manual:<review_id>`，任务载荷包含核查 ID，读取实际步骤与证据。重复 request_id 返回原结果并核对参数，事件条件更新防止重复关闭；无修复动作的自愈不蒸馏。人工修复不能绕过该节点其他执行的隔离，需核查对应执行后才能解除。
-7. **记忆三分支**：蒸馏按来源修复标识 dedup，草案不改变已有 Active。确认前检查草案版本、PendingReview、matched_memory_id 属于来源事件会话命中记录、旧记忆仍 Active 且版本与审阅时一致。在一个事务内：无命中则草案 Active；未修改复用则旧 hit_count 加一、刷新验证时间、草案 Discarded；修改则旧记录 Superseded、草案 Active 并绑定 superseded_by。任何条件更新失败整笔回滚。丢弃只改草案。人工编辑导致修复内容改变必须同步维护 is_modified，不能完全信任 LLM 或客户端的布尔值。Active 检索按规范化关键词进行参数化 LIKE/json_each 匹配，规模较小时不引入 FTS 或向量扩展。
+   **无自动执行的人工修复**：LLM 降级等事件直接以 incident_id 保存 manual_reviews，execution_id 留空，不伪造计划/执行。服务端验证权限、事件版本、同节点的成功最新快照（关联基线时还须匹配该基线），以及非空 execution_id 的事件归属。尚未确认远端结束或快照不足时只留证据，不关闭事件/解除隔离。确认恢复时，核查记录、事件 Resolved、审计及（有已验证修复步骤时）Distill Outbox 同事务提交；蒸馏幂等键使用 `manual:<review_id>`，任务载荷包含核查 ID，读取实际步骤与证据。重复 request_id 返回原结果并核对参数，事件条件更新防止重复关闭；无修复动作的自愈不蒸馏。人工修复不能绕过该节点其他执行的隔离，需核查对应执行后才能解除。
+7. **记忆人工决策**：草案通过 memory_references 引用多条历史记忆，引用必须能追溯到来源事件的会话检索记录；引用不改变旧记忆。确认请求显式提交 decision：Add（默认）使草案 Active 并与旧记录共存；Reuse 指定 Active target_memory_id，原子递增其 hit_count、刷新 last_verified_at 并将草案 Discarded；Supersede 显式指定 Active 目标，原子将草案 Active、旧记录 Superseded 并绑定 superseded_by。校验草案 PendingReview/版本和所选目标版本，任何条件更新失败整笔回滚。is_modified 仅为提示，不决定覆盖；目标无需等于某一引用。丢弃不改变既有记忆。search_memory 在循环内按需调用，参数化匹配症状关键词和 scope_tags，仅查 Active，不强制启动前检索。
 8. **审计与删除**：安全关键修改与审计同事务。保留账号/节点/事件历史，不物理清理有引用数据；未来如需保留期清理，应另行设计迁移和归档策略。审计只追加触发器不涵盖外部文件篡改。
+
+
+### v1.3 会话与交互事件约定
+
+交互式排障先创建 source=Interactive 事件，保留 initial_message，manifest_id/rule_key/latest_probe_id 可空，不伪造漂移快照；source=Drift 必须有真实基线、规则和探测引用，部分唯一索引只对漂移事件去重。所有会话必须关联事件。交互事件若暂无基线，验证依据和人工确认结果保存在同节点 Manual 快照的证据及人工核查记录中；需要结构化基线复检时先关联真实基线。
+
+context_json 保存脱敏、有序的角色消息、tool_call_id、参数与工具结果；pending_tool_call_id 绑定挂起的计划提交调用。每个 diagnostic_steps 对应一轮 LLM 返回，tool_calls_json 是按序数组，每项包含调用 ID、工具名、脱敏参数、状态、脱敏结果及逐命令安全判定列表；允许一轮多次 search_memory/exec_readonly_shell 调用，服务端验证内部结构和唯一调用 ID。thought 只记录必要诊断摘要，不要求存储模型隐藏思维。原会话挂起/恢复必须与计划、事件和 Outbox 同事务持久化，防止重启丢失上下文。
+
+API 新增协同：交互创建事件允许无基线；会话展示 WaitingApproval；驳回返回原 session_id；轨迹按轮返回 tool_calls 数组；记忆草案返回 referenced_memory_ids，确认提交 decision、可选 target_memory_id/目标版本，不能根据 is_modified 自动替代。
 
 ## 4. 与前后端 API 成员的协同清单
 
@@ -390,10 +411,10 @@ SQL 定义同时给出类型、默认值与单字段约束；表级外键、组�
 | 字段命名与时间 | DB 使用 snake_case、UUID 字符串与 UTC 毫秒；API 可以映射 camelCase/RFC3339，但需统一映射，勿直接暴露 GORM 模型。 |
 | 凭据与节点 | 凭据接口只收写入秘密，不回传 ciphertext/password_hash；节点注册需校验/确认 SSH 主机指纹。凭据删除、节点移除必须与历史保留约定一致。 |
 | 查询与操作 | 返回逐步执行结果、复检差异和人工核查证据；展示队列阶段/调度待注册/节点隔离状态。解除隔离需 Admin、远端结束证据和最新快照，不能提供无条件解锁接口。 |
-| 人工修复与失败隔离 | 人工修复提交 incident_id、可选 execution_id、request_id、事件版本、实际步骤与快照引用。非零退出码也需展示隔离并经人工核查解除，不能自动重新诊断。 |
+| 人工修复与失败隔离 | 人工修复提交 incident_id、可选 execution_id、request_id、事件版本、实际步骤与快照引用。非零退出码释放锁，结果未知才展示隔离并经人工核查解除。 |
 | YAML 与 JSON | 基线以版本化 YAML 文本入库，表单转换由服务层负责；关键词、步骤、规则等 JSON 在接口中为结构化数组/对象，不要求前端传 JSON 字符串。 |
 
-现有分析图中 `incident.mmd` 的复检失败转 Open、`approval_execution.mmd` 的失败结果 Completed 与本次已确认方案不一致，模型维护成员需同步修正；本 PR 不改其他成员负责的模型或 API 文件。
+上游模型已统一复检失败为 VerificationFailed/Escalated，并修正自愈和安全门分支。待 HLD 成员同步的残留项：§6.2 仍称所有变更失败都锁定，与最新 §3.2 冲突；本设计按已确认的 §3.2 处理。
 
 ## 5. 验证与实施范围
 

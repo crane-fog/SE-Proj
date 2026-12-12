@@ -90,8 +90,8 @@ CREATE TABLE manifest_versions (
 -- 一次完整探测，失败与有效漂移分开存储
 CREATE TABLE probe_runs (
     id TEXT NOT NULL PRIMARY KEY,
-    manifest_id TEXT NOT NULL,
-    manifest_version INTEGER NOT NULL,
+    manifest_id TEXT,
+    manifest_version INTEGER,
     node_id TEXT NOT NULL,
     purpose TEXT NOT NULL CHECK(purpose IN ('DryRun','Periodic','PreCheck','Verify','Manual')),
     status TEXT NOT NULL CHECK(status IN ('Succeeded','Failed','Timeout')),
@@ -103,6 +103,8 @@ CREATE TABLE probe_runs (
     valid_until INTEGER ,
     FOREIGN KEY(manifest_id, manifest_version) REFERENCES manifest_versions(manifest_id, version),
     FOREIGN KEY(manifest_id, node_id) REFERENCES manifests(id, node_id),
+    FOREIGN KEY(node_id) REFERENCES nodes(id),
+    CHECK((manifest_id IS NOT NULL AND manifest_version IS NOT NULL) OR (purpose = 'Manual' AND manifest_id IS NULL AND manifest_version IS NULL)),
     CHECK((status = 'Succeeded' AND is_converged IS NOT NULL) OR (status <> 'Succeeded' AND is_converged IS NULL))
 );
 
@@ -110,28 +112,34 @@ CREATE TABLE probe_runs (
 CREATE TABLE incidents (
     id TEXT NOT NULL PRIMARY KEY,
     node_id TEXT NOT NULL,
-    manifest_id TEXT NOT NULL,
-    rule_key TEXT NOT NULL,
+    source TEXT NOT NULL DEFAULT 'Drift' CHECK(source IN ('Drift','Interactive')),
+    manifest_id TEXT,
+    rule_key TEXT,
+    initial_message TEXT,
     status TEXT NOT NULL DEFAULT 'Open' CHECK(status IN ('Open','Diagnosing','PendingApproval','Executing','Escalated','Resolved')),
     version INTEGER NOT NULL DEFAULT 1 CHECK(version > 0),
     drift_count INTEGER NOT NULL DEFAULT 1 CHECK(drift_count > 0),
-    latest_probe_id TEXT NOT NULL REFERENCES probe_runs(id),
+    latest_probe_id TEXT REFERENCES probe_runs(id),
     opened_at INTEGER NOT NULL,
     last_seen_at INTEGER NOT NULL,
     resolved_at INTEGER,
     close_reason TEXT ,
     FOREIGN KEY(manifest_id, node_id) REFERENCES manifests(id, node_id),
+    FOREIGN KEY(node_id) REFERENCES nodes(id),
+    CHECK((source = 'Drift' AND manifest_id IS NOT NULL AND rule_key IS NOT NULL AND latest_probe_id IS NOT NULL) OR (source = 'Interactive' AND initial_message IS NOT NULL)),
     CHECK((status = 'Resolved' AND resolved_at IS NOT NULL) OR (status <> 'Resolved' AND resolved_at IS NULL))
 );
 
 -- 自主诊断、驳回重规划和交互对话
 CREATE TABLE diagnosis_sessions (
     id TEXT NOT NULL PRIMARY KEY,
-    incident_id TEXT REFERENCES incidents(id),
+    incident_id TEXT NOT NULL REFERENCES incidents(id),
     node_id TEXT NOT NULL REFERENCES nodes(id),
-    mode TEXT NOT NULL CHECK(mode IN ('Automatic','Replan','Interactive')),
+    mode TEXT NOT NULL CHECK(mode IN ('Automatic','Interactive')),
     initiated_by TEXT REFERENCES users(id),
-    status TEXT NOT NULL CHECK(status IN ('Queued','Running','Completed','Cancelled','Failed')),
+    status TEXT NOT NULL CHECK(status IN ('Queued','Running','WaitingApproval','Completed','Cancelled','Failed')),
+    context_json TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(context_json) AND json_type(context_json) = 'array'),
+    pending_tool_call_id TEXT,
     constraints_text TEXT,
     root_cause TEXT,
     turn_count INTEGER NOT NULL DEFAULT 0 CHECK(turn_count >= 0),
@@ -145,12 +153,10 @@ CREATE TABLE diagnostic_steps (
     id TEXT NOT NULL PRIMARY KEY,
     session_id TEXT NOT NULL REFERENCES diagnosis_sessions(id),
     step_no INTEGER NOT NULL CHECK(step_no > 0),
-    hypothesis TEXT,
-    candidate_command TEXT,
-    security_level TEXT CHECK(security_level IN ('READ_ONLY','MUTATING','DESTRUCTIVE')),
-    review_layer TEXT CHECK(review_layer IN ('Static','LLM')),
-    rejection_reason TEXT,
-    redacted_output TEXT,
+    thought TEXT,
+    completion TEXT,
+    tool_calls_json TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(tool_calls_json) AND json_type(tool_calls_json) = 'array'),
+    redacted_observation TEXT,
     created_at INTEGER NOT NULL ,
     UNIQUE(session_id, step_no)
 );
@@ -269,7 +275,8 @@ CREATE TABLE memories (
     root_cause TEXT NOT NULL,
     remediation_steps_json TEXT NOT NULL CHECK(json_valid(remediation_steps_json) AND json_type(remediation_steps_json) = 'array'),
     scope_tags_json TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(scope_tags_json) AND json_type(scope_tags_json) = 'array'),
-    matched_memory_id TEXT REFERENCES memories(id),
+    decision TEXT CHECK(decision IN ('Add','Reuse','Supersede')),
+    target_memory_id TEXT REFERENCES memories(id),
     superseded_by TEXT UNIQUE REFERENCES memories(id),
     is_modified INTEGER NOT NULL DEFAULT 0 CHECK(is_modified IN (0,1)),
     version INTEGER NOT NULL DEFAULT 1 CHECK(version > 0),
@@ -279,8 +286,17 @@ CREATE TABLE memories (
     last_verified_at INTEGER,
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL ,
-    CHECK(matched_memory_id IS NULL OR matched_memory_id <> id),
+    CHECK(target_memory_id IS NULL OR target_memory_id <> id),
+    CHECK((decision IS NULL AND target_memory_id IS NULL) OR (decision = 'Add' AND target_memory_id IS NULL) OR (decision IN ('Reuse','Supersede') AND target_memory_id IS NOT NULL)),
     CHECK(superseded_by IS NULL OR superseded_by <> id)
+);
+
+-- 草案可引用多条历史记忆；引用不意味着复用或替代
+CREATE TABLE memory_references (
+    memory_id TEXT NOT NULL REFERENCES memories(id),
+    referenced_memory_id TEXT NOT NULL REFERENCES memories(id),
+    PRIMARY KEY(memory_id, referenced_memory_id),
+    CHECK(memory_id <> referenced_memory_id)
 );
 
 -- 记录诊断实际检索命中的记忆及当时内容
@@ -305,7 +321,7 @@ CREATE TABLE audit_logs (
     detail_json TEXT NOT NULL CHECK(json_valid(detail_json) AND json_type(detail_json) = 'object'),
     created_at INTEGER NOT NULL
 );
-CREATE UNIQUE INDEX ux_incidents_unresolved ON incidents(node_id, manifest_id, rule_key) WHERE status <> 'Resolved';
+CREATE UNIQUE INDEX ux_incidents_unresolved ON incidents(node_id, manifest_id, rule_key) WHERE source = 'Drift' AND status <> 'Resolved';
 CREATE UNIQUE INDEX ux_plans_pending ON plans(incident_id) WHERE status = 'Pending';
 CREATE INDEX ix_incidents_status ON incidents(status, last_seen_at);
 CREATE INDEX ix_probes_manifest ON probe_runs(manifest_id, started_at);
@@ -329,6 +345,7 @@ DROP TRIGGER audit_no_delete;
 PRAGMA defer_foreign_keys = ON;
 DROP TABLE audit_logs;
 DROP TABLE session_memories;
+DROP TABLE memory_references;
 DROP TABLE memories;
 DROP TABLE manual_reviews;
 DROP TABLE node_runtime;
