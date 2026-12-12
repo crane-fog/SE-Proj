@@ -70,10 +70,10 @@ class SchemaTests(unittest.TestCase):
 
     def test_memory_confirm_reuse_is_atomic(self):
         self.db.execute("INSERT INTO memories(id,source_incident_id,distillation_key,status,symptom_keywords_json,root_cause,remediation_steps_json,created_at,updated_at) VALUES ('old','i','key1','Active','[]','cause','[]',1,1)")
-        self.db.execute("INSERT INTO memories(id,source_incident_id,distillation_key,matched_memory_id,symptom_keywords_json,root_cause,remediation_steps_json,created_at,updated_at) VALUES ('draft','i','key2','old','[]','cause','[]',1,1)")
+        self.db.execute("INSERT INTO memories(id,source_incident_id,distillation_key,symptom_keywords_json,root_cause,remediation_steps_json,created_at,updated_at) VALUES ('draft','i','key2','[]','cause','[]',1,1)")
         for expected in (1,0):
             self.db.execute('BEGIN IMMEDIATE')
-            changed = self.db.execute("UPDATE memories SET status='Discarded' WHERE id='draft' AND status='PendingReview'").rowcount
+            changed = self.db.execute("UPDATE memories SET status='Discarded',decision='Reuse',target_memory_id='old' WHERE id='draft' AND status='PendingReview'").rowcount
             if changed:
                 self.db.execute("UPDATE memories SET hit_count=hit_count+1 WHERE id='old' AND status='Active'")
             self.db.execute('COMMIT')
@@ -85,7 +85,7 @@ class SchemaTests(unittest.TestCase):
         self.db.executescript('BEGIN;\n' + DOWN + '\nCOMMIT;')
         self.assertEqual([], self.db.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall())
         self.db.executescript('BEGIN;\n' + UP + '\nCOMMIT;')
-        self.assertEqual(20, self.db.execute("SELECT count(*) FROM sqlite_master WHERE type='table'").fetchone()[0])
+        self.assertEqual(21, self.db.execute("SELECT count(*) FROM sqlite_master WHERE type='table'").fetchone()[0])
 
     def test_isolation_survives_lease_expiry_and_verification_failure(self):
         self.db.execute("INSERT INTO node_runtime VALUES ('n',1,NULL,1,'e','timeout',1)")
@@ -110,19 +110,46 @@ class SchemaTests(unittest.TestCase):
         self.rejected(insert.replace("'review'", "'review3'").replace("'manual-request'", "'request3'").replace("'i'", "'missing'"))
         self.rejected("UPDATE manual_reviews SET repair_steps_json='{}'")
 
-    def test_known_failure_remains_isolated_until_manual_review(self):
+    def test_known_failure_releases_lock_without_isolation(self):
         self.db.execute('BEGIN')
         self.db.execute("UPDATE executions SET phase='PartialFailed',finished_at=2 WHERE id='e'")
         self.db.execute("UPDATE incidents SET status='Escalated' WHERE id='i'")
-        self.db.execute("INSERT INTO node_runtime VALUES ('n',1,NULL,1,'e','NonZeroExit',2)")
+        self.db.execute("INSERT INTO node_runtime VALUES ('n',1,NULL,1,NULL,NULL,2)")
         self.db.execute('COMMIT')
         changed = self.db.execute("UPDATE node_runtime SET owner_task_id=NULL WHERE node_id='n' AND lease_until < 3 AND isolated_execution_id IS NULL").rowcount
-        self.assertEqual(0,changed)
+        self.assertEqual(1,changed)
         self.db.execute('BEGIN')
         self.db.execute("INSERT INTO manual_reviews(id,incident_id,execution_id,request_id,reviewer_id,remote_ended,probe_id,evidence,created_at) VALUES ('review','i','e','review-request','u',1,'probe','remote ended; still drifted',3)")
         self.db.execute("UPDATE node_runtime SET isolated_execution_id=NULL,isolation_reason=NULL,lease_until=NULL WHERE node_id='n' AND isolated_execution_id='e'")
         self.db.execute('COMMIT')
         self.assertEqual('PartialFailed',self.db.execute("SELECT phase FROM executions WHERE id='e'").fetchone()[0])
+
+    def test_interactive_incident_requires_no_fake_baseline(self):
+        self.db.execute("INSERT INTO incidents(id,node_id,source,initial_message,opened_at,last_seen_at) VALUES ('interactive','n','Interactive','check service',1,1)")
+        self.db.execute("INSERT INTO diagnosis_sessions(id,incident_id,node_id,mode,status,max_turns,created_at) VALUES ('session','interactive','n','Interactive','WaitingApproval',8,1)")
+        self.db.execute("INSERT INTO probe_runs(id,node_id,purpose,status,is_converged,evidence_json,started_at) VALUES ('manual','n','Manual','Succeeded',1,'{}',1)")
+        self.rejected("UPDATE diagnosis_sessions SET incident_id=NULL")
+        self.rejected("UPDATE incidents SET source='Drift' WHERE id='interactive'")
+        self.rejected("UPDATE probe_runs SET purpose='Periodic' WHERE id='manual'")
+
+    def test_resume_original_session_with_multiple_calls(self):
+        import json
+        self.db.execute("INSERT INTO diagnosis_sessions(id,incident_id,node_id,mode,status,max_turns,turn_count,context_json,pending_tool_call_id,created_at) VALUES ('s','i','n','Automatic','WaitingApproval',8,3,'[\"prior context\"]','proposal',1)")
+        calls=json.dumps([{'id':'a','name':'search_memory'},{'id':'b','name':'exec_readonly_shell'}])
+        self.db.execute("INSERT INTO diagnostic_steps(id,session_id,step_no,tool_calls_json,created_at) VALUES ('step','s',3,?,1)",(calls,))
+        self.db.execute("UPDATE diagnosis_sessions SET status='Queued',turn_count=0 WHERE id='s' AND status='WaitingApproval'")
+        self.assertEqual((0,'["prior context"]'),self.db.execute("SELECT turn_count,context_json FROM diagnosis_sessions WHERE id='s'").fetchone())
+        self.assertEqual(2,self.db.execute("SELECT json_array_length(tool_calls_json) FROM diagnostic_steps").fetchone()[0])
+
+    def test_multiple_references_do_not_force_replacement(self):
+        for ident in ('old1','old2','draft'):
+            self.db.execute("INSERT INTO memories(id,source_incident_id,distillation_key,symptom_keywords_json,root_cause,remediation_steps_json,is_modified,created_at,updated_at) VALUES (?,'i',?,'[]','cause','[]',1,1,1)",(ident,ident))
+        self.db.execute("UPDATE memories SET status='Active' WHERE id IN ('old1','old2')")
+        for ident in ('old1','old2'):
+            self.db.execute("INSERT INTO memory_references VALUES ('draft',?)",(ident,))
+        self.db.execute("UPDATE memories SET status='Active',decision='Add' WHERE id='draft'")
+        self.assertEqual(3,self.db.execute("SELECT count(*) FROM memories WHERE status='Active'").fetchone()[0])
+        self.rejected("UPDATE memories SET target_memory_id='old1' WHERE id='draft'")
 
 if __name__ == '__main__':
     unittest.main()
