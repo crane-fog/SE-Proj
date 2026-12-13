@@ -4,7 +4,7 @@ paths:
       tags: [执行核查]
       operationId: getExecutionReview
       summary: Admin 查阅被隔离执行的核查依据
-      description: 返回本次执行的隔离状态、按提交时间排列的脱敏核查记录，以及可用时属于同节点和基线的最新有效快照标识。
+      description: 返回本次执行的隔离状态和按提交时间排列的脱敏核查记录。有基线且快照可用时提供同节点、同基线的最新有效快照标识。
       parameters:
         - name: execution_id
           in: query
@@ -30,9 +30,11 @@ paths:
       operationId: submitExecutionReview
       summary: Admin 提交隔离执行的核查证据
       description: |
-        服务端校验事件版本、执行与事件的归属、当前隔离的执行及本次证据。相同 request_id 与相同内容返回原受理结果，同一标识与不同内容构成业务冲突。
-        远端命令已结束或未启动的证据充分，且具有最新、成功、同节点及同基线的快照时，在一个事务内记录核查和审计，解除本次执行的节点隔离，并按快照确定事件是否恢复。
-        证据不足时仅保存脱敏核查记录，保留隔离与事件现状。已确认非零退出码的执行保留 PartialFailed；未知执行完成核查后进入 UncertainClosed。原执行队列保持终止。
+        仅 Admin 可提交。已受理的 request_id 同参重试返回原结果，同一标识对应不同参数时返回业务码 400。
+        SSH 超时、断连、执行权丢失或重启恢复时发现已下发命令结果未知，执行从 TimeoutUncertain 进入 ManualReview。仅在 ManualReview 阶段受理新证据，须匹配事件版本、归属及当前隔离的执行。
+        必须有充分证据确认远端命令已结束或未启动。有基线时还须具备同节点、同基线的最新成功快照，已恢复则事件转为 Resolved，否则保持 Escalated。
+        无基线时无需 probe_id，核实命令已结束或未启动即可解除隔离。事件保持 Escalated，待人工确认后通过 POST /api/v1/incidents/resolve 结案。
+        核查通过后记录核查与审计、解除隔离，执行转为 UncertainClosed，原队列保持终止。证据不足时仅保存脱敏记录，保留隔离与事件现状。
       requestBody:
         required: true
         content:

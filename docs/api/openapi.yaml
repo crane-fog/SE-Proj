@@ -4,10 +4,10 @@ info:
   version: 1.2.0
   description: 控制台业务资源使用 /api/v1 前缀。Prometheus 单独抓取 /metrics。
 servers:
-  - url: http://localhost:8080
-    description: 本地环境
+  - url: /
+    description: Web 控制台同源服务
 security:
-  - HostSession: []
+  - SessionCookie: []
 paths:
   /api/v1/session:
     $ref: './auth.yaml#/paths/~1api~1v1~1session'
@@ -19,6 +19,8 @@ paths:
     $ref: './members.yaml#/paths/~1api~1v1~1members~1disable'
   /api/v1/nodes:
     $ref: './nodes.yaml#/paths/~1api~1v1~1nodes'
+  /api/v1/nodes/detail:
+    $ref: './nodes.yaml#/paths/~1api~1v1~1nodes~1detail'
   /api/v1/nodes/test:
     $ref: './nodes.yaml#/paths/~1api~1v1~1nodes~1test'
   /api/v1/nodes/remove:
@@ -51,6 +53,8 @@ paths:
     $ref: './incidents.yaml#/paths/~1api~1v1~1incidents~1rediagnose'
   /api/v1/incidents/takeover:
     $ref: './incidents.yaml#/paths/~1api~1v1~1incidents~1takeover'
+  /api/v1/incidents/resolve:
+    $ref: './incidents.yaml#/paths/~1api~1v1~1incidents~1resolve'
   /api/v1/executions/detail:
     $ref: './incidents.yaml#/paths/~1api~1v1~1executions~1detail'
   /api/v1/executions/review:
@@ -89,11 +93,11 @@ paths:
     $ref: './monitoring.yaml#/paths/~1metrics'
 components:
   securitySchemes:
-    HostSession:
+    SessionCookie:
       type: apiKey
       in: cookie
       name: session_id
-      description: 登录响应通过 Set-Cookie 写入 HttpOnly 会话。JSB 宿主持有 Cookie 并向控制面发起请求，页面通过桥接接收业务数据。
+      description: 登录响应通过 Set-Cookie 设置 HttpOnly 会话 Cookie，浏览器自动随同源 API 请求发送。
   schemas:
     Uuid:
       $ref: './common.yaml#/components/schemas/Uuid'

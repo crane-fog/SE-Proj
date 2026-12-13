@@ -142,7 +142,7 @@ paths:
         - 故障与执行
       operationId: rediagnoseIncident
       summary: 显式重新诊断
-      description: Operator、Admin 可用。复检仍漂移的 Escalated 事件可按所审版本重新排队并进入 Open；服务端检查隔离与事件条件。
+      description: Operator、Admin 可用。复检仍漂移或执行部分失败等符合重诊条件的 Escalated 事件可按所审版本重新排队并进入 Open。服务端校验事件状态和节点隔离情况。
       requestBody:
         required: true
         content:
@@ -198,14 +198,48 @@ paths:
                       data:
                         $ref: '#/components/schemas/IncidentSummary'
                   - $ref: ./common.yaml#/components/schemas/BusinessError
+  /api/v1/incidents/resolve:
+    post:
+      tags: [故障与执行]
+      operationId: resolveIncident
+      summary: 人工结案
+      description: |
+        Operator、Admin 可用。已受理的 request_id 同参重试返回原结果，不重复蒸馏。相同标识对应不同参数时返回业务码 400。
+        首次受理仅限版本匹配、未隔离的 Escalated 事件。已关闭、执行中或仍需隔离核查的事件拒绝结案。隔离须由 Admin 经 POST /api/v1/executions/review 解除。
+        有基线时，以有效的同节点、同基线快照或即时只读复检确认已恢复。无基线的主动排障凭人工核查结论结案。
+        服务端记录结案人、时间与脱敏结论，将事件置为 Resolved。仅当 repair_steps 非空且实际修复步骤经核实时触发一次记忆蒸馏。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ResolveIncidentRequest'
+      responses:
+        '200':
+          description: 成功时返回已解决的事件状态与更新后的版本，未登录或权限不足时业务码为 403。
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - type: object
+                    required: [code, data]
+                    properties:
+                      code: {type: integer, enum: [200]}
+                      data:
+                        $ref: '#/components/schemas/ResolutionReceipt'
+                  - $ref: ./common.yaml#/components/schemas/BusinessError
   /api/v1/executions/detail:
     get:
       tags:
         - 故障与执行
       operationId: getExecution
       summary: 读取后台执行结果
-      description: 所有登录角色可读。返回逐步脱敏结果、已取得的复检观测和节点隔离状态。命令已完成但仍观测到漂移时，phase 为 VerificationFailed，incident_status 为 Escalated。任务部分失败或结果未知时保留执行证据；查询成功的
-        code 仍为 200。
+      description: |
+        所有登录角色可读。查询成功时 code 为 200，phase 表示执行结果，steps 保留各步脱敏证据。
+        有基线时，复检仍漂移则进入 VerificationFailed，事件转为 Escalated，须返回本次 verification 快照和至少一条有效漂移差异。复检采集失败为 VerificationUncertain。
+        无基线的主动排障可执行修复计划。预检仅检查 SSH 连通性，全部变更命令退出码为 0 时跳过基线复检，执行进入 Completed，事件转为 Escalated，等待人工确认后通过 POST /api/v1/incidents/resolve 结案，不直接触发记忆蒸馏。
+        已知非零退出码导致 PartialFailed，释放节点互斥锁，本次执行不引发隔离。事件转为 Escalated，可重新诊断或人工结案。
+        已下发命令结果未知时保留隔离，执行从 TimeoutUncertain 转入 ManualReview。node_isolated 反映节点当前状态，isolated_execution_id 指明造成隔离的执行，可能与本次查询的执行不同。
       parameters:
         - name: execution_id
           in: query
@@ -246,15 +280,17 @@ components:
       type: object
       required:
         - rule_key
+        - expected
       properties:
         rule_key:
           type: string
         expected:
           description: 对应规则的期望值。
         actual:
-          description: 有效观测值，采集失败时省略。
+          description: 观测到漂移时返回实际值并省略 error。采集失败时省略此字段。
         error:
           type: string
+          description: 采集失败时返回的脱敏原因，此时省略 actual。
     Observation:
       type: object
       required:
@@ -429,6 +465,35 @@ components:
       allOf:
         - $ref: '#/components/schemas/IncidentVersion'
       unevaluatedProperties: false
+    ResolveIncidentRequest:
+      type: object
+      allOf:
+        - $ref: '#/components/schemas/IncidentVersion'
+      required: [request_id, evidence, repair_steps]
+      properties:
+        request_id:
+          $ref: ./common.yaml#/components/schemas/Uuid
+        evidence:
+          type: string
+          pattern: '\S'
+          description: 脱敏的人工核查结论及恢复依据。
+        repair_steps:
+          type: array
+          items: {type: string, minLength: 1}
+          description: 实际采取的脱敏修复步骤，无修复动作时传空数组。
+        probe_id:
+          allOf:
+            - $ref: ./common.yaml#/components/schemas/Uuid
+          description: 用于确认恢复的有效快照 ID。有基线但未提供快照时，服务端即时只读复检。
+    ResolutionReceipt:
+      type: object
+      allOf:
+        - $ref: '#/components/schemas/IncidentVersion'
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [Resolved]
     ExecutionStep:
       type: object
       required:
@@ -478,6 +543,7 @@ components:
           $ref: ./common.yaml#/components/schemas/ExecutionPhase
         node_isolated:
           type: boolean
+          description: 目标节点当前是否处于隔离状态。
         isolation_reason:
           type: string
         isolated_execution_id:
@@ -491,7 +557,9 @@ components:
         precheck:
           $ref: '#/components/schemas/Observation'
         verification:
-          $ref: '#/components/schemas/Observation'
+          allOf:
+            - $ref: '#/components/schemas/Observation'
+          description: 本次执行的复检快照。VerificationFailed 时必须返回，differences 至少包含一条有效漂移差异。无基线时省略。
         current_seq_no:
           type: integer
           minimum: 1

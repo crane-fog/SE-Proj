@@ -295,18 +295,25 @@ components:
       required:
         - source_incident_id
         - status
+        - is_modified
       properties:
         source_incident_id:
           $ref: ./common.yaml#/components/schemas/Uuid
         status:
           type: string
           const: PendingReview
-        matched_memory_id:
-          $ref: ./common.yaml#/components/schemas/Uuid
-          description: 蒸馏时命中的历史记忆，有命中时返回。
+        referenced_memory_ids:
+          type: array
+          items:
+            $ref: ./common.yaml#/components/schemas/Uuid
+          description: 本次诊断参考的历史记忆 ID。没有引用时可省略或返回空数组。
+        is_modified:
+          type: boolean
+          description: 关联修复计划是否经过人工微调，仅供审阅参考，不触发自动替代。
         review_target:
-          $ref: '#/components/schemas/MemoryVersion'
-          description: 供本次审阅的有效条目。原条目已被替代时，可为服务端确认的同一版本链上的当前 Active 后继；没有有效条目时省略。
+          allOf:
+            - $ref: '#/components/schemas/MemoryVersion'
+          description: 服务端推荐的一条有效记忆及其版本，可为原条目在同一版本链上的 Active 后继。没有推荐目标时省略。
     ConfirmDraftRequest:
       type: object
       allOf:
@@ -388,6 +395,7 @@ components:
           minLength: 1
         remediation_steps:
           type: array
+          minItems: 1
           items:
             type: string
             minLength: 1

@@ -2,15 +2,26 @@ components:
   schemas:
     BusinessError:
       type: object
-      description: 预期内的业务拒绝使用 HTTP 200。未登录访问受保护资源或当前角色权限不足时 code 为 403。
+      description: 业务错误使用 HTTP 200，客户端根据 code 区分错误类别。
       required: [code, data]
       properties:
         code:
           type: integer
-          not:
-            const: 200
+          enum: [400, 403, 404, 500]
+          description: 400 表示参数、校验或版本与状态冲突等业务错误，403 表示身份验证失败或权限不足，404 表示资源不存在，500 表示服务端错误。
         data:
-          type: object
+          $ref: '#/components/schemas/ErrorData'
+    ErrorData:
+      type: object
+      required: [message]
+      properties:
+        message:
+          type: string
+          minLength: 1
+          description: 可直接展示的脱敏错误提示。
+        reason:
+          type: string
+          description: 需要前端区分处理时提供的原因标识，由前后端在实现时约定。
     Uuid:
       type: string
       format: uuid
