@@ -6,11 +6,8 @@ paths:
       tags: [监控]
       summary: 供 Prometheus 抓取控制面指标
       description: |
-        Prometheus 独立于 Web 登录会话抓取节点健康状态、探测耗时、漂移次数、待审批事件数及模型调用耗时等指标。
-        每个在管节点均暴露 `node_ssh_host_key_mismatch{node_id="…"}`（gauge）。
-        发现 SSH 主机指纹变化时，节点健康状态按离线处理，该指标持续为 1，可用 `node_ssh_host_key_mismatch == 1` 告警。
-        未因指纹变化而阻断的节点值为 0，包括仅因超时而离线的节点。
-        移除旧节点后不再暴露其序列。管理员核实后重新添加节点时，以新的 node_id 暴露指标，初始值为 0。
+        无需 Web 会话，返回节点健康状态、探测耗时、累计漂移次数、待审批事件数和模型调用耗时等指标。
+        `node_ssh_host_key_mismatch` 是按 `node_id` 标记的 Gauge。1 表示在管节点因指纹变化被阻断，0 表示未因指纹变化被阻断。
       responses:
         '200':
           description: OpenMetrics 文本
@@ -19,6 +16,16 @@ paths:
               schema:
                 type: string
               example: |
+                # TYPE node_online gauge
+                node_online{node_id="dc68a7c6-4691-4861-8cb6-cd2e75be2b94"} 0
+                # TYPE node_probe_duration_seconds gauge
+                node_probe_duration_seconds{node_id="dc68a7c6-4691-4861-8cb6-cd2e75be2b94"} 0.038
+                # TYPE node_drift counter
+                node_drift_total{node_id="dc68a7c6-4691-4861-8cb6-cd2e75be2b94"} 7
+                # TYPE pending_approval_incidents gauge
+                pending_approval_incidents 2
+                # TYPE llm_request_duration_seconds gauge
+                llm_request_duration_seconds 0.84
                 # TYPE node_ssh_host_key_mismatch gauge
                 node_ssh_host_key_mismatch{node_id="dc68a7c6-4691-4861-8cb6-cd2e75be2b94"} 1
                 # EOF
