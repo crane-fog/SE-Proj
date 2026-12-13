@@ -1,5 +1,9 @@
 components:
   schemas:
+    SuccessCode:
+      type: integer
+      enum: [200]
+      x-enum-varnames: [Success]
     BusinessError:
       type: object
       description: 业务错误使用 HTTP 200，客户端根据 code 区分错误类别。
@@ -41,6 +45,7 @@ components:
     PlanStatus:
       type: string
       enum: [Pending, Approved, Rejected, Superseded]
+      x-enum-varnames: [PlanPending, PlanApproved, PlanRejected, PlanSuperseded]
     ExecutionPhase:
       type: string
       description: 修复执行阶段或终态。接口分别返回计划状态与执行阶段。

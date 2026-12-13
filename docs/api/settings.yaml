@@ -19,8 +19,7 @@ paths:
                       - data
                     properties:
                       code:
-                        type: integer
-                        const: 200
+                        $ref: ./common.yaml#/components/schemas/SuccessCode
                       data:
                         $ref: '#/components/schemas/ModelSettingsState'
                   - $ref: ./common.yaml#/components/schemas/BusinessError
@@ -49,8 +48,7 @@ paths:
                       - data
                     properties:
                       code:
-                        type: integer
-                        const: 200
+                        $ref: ./common.yaml#/components/schemas/SuccessCode
                       data:
                         $ref: '#/components/schemas/ConfiguredSettings'
                   - $ref: ./common.yaml#/components/schemas/BusinessError
@@ -100,14 +98,15 @@ components:
     ModelSettingsState:
       oneOf:
         - $ref: '#/components/schemas/ConfiguredSettings'
-        - type: object
-          required:
-            - configured
-          properties:
-            configured:
-              type: boolean
-              const: false
-          additionalProperties: false
+        - $ref: '#/components/schemas/UnconfiguredSettings'
+    UnconfiguredSettings:
+      type: object
+      required: [configured]
+      properties:
+        configured:
+          type: boolean
+          enum: [false]
+      additionalProperties: false
     ConfiguredSettings:
       type: object
       allOf:
@@ -115,7 +114,7 @@ components:
       properties:
         configured:
           type: boolean
-          const: true
+          enum: [true]
         version:
           $ref: ./common.yaml#/components/schemas/Version
       required:
@@ -129,9 +128,9 @@ components:
         - ssh_timeout_sec
         - max_output_bytes
         - redaction_rules
-      unevaluatedProperties: false
     SaveModelSettings:
       type: object
+      description: 首次保存必须提供 api_key。更新时必须提供 version，未提交 api_key 时保留原密钥。
       allOf:
         - $ref: '#/components/schemas/ModelPolicy'
       properties:
@@ -142,9 +141,3 @@ components:
           minLength: 1
           writeOnly: true
           format: password
-      anyOf:
-        - required:
-            - version
-        - required:
-            - api_key
-      unevaluatedProperties: false

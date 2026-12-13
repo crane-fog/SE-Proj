@@ -21,7 +21,8 @@ paths:
                   - type: object
                     required: [code, data]
                     properties:
-                      code: {type: integer, const: 200}
+                      code:
+                        $ref: ./common.yaml#/components/schemas/SuccessCode
                       data:
                         $ref: '#/components/schemas/ExecutionReviewHistory'
                   - $ref: './common.yaml#/components/schemas/BusinessError'
@@ -51,7 +52,8 @@ paths:
                   - type: object
                     required: [code, data]
                     properties:
-                      code: {type: integer, const: 200}
+                      code:
+                        $ref: ./common.yaml#/components/schemas/SuccessCode
                       data:
                         $ref: '#/components/schemas/ExecutionReviewReceipt'
                   - $ref: './common.yaml#/components/schemas/BusinessError'
@@ -77,7 +79,8 @@ components:
           pattern: '\S'
           description: 脱敏核查依据，包括判断远端命令状态的原因和观察结果。
         probe_id:
-          $ref: './common.yaml#/components/schemas/Uuid'
+          allOf:
+            - $ref: './common.yaml#/components/schemas/Uuid'
           description: 服务端已记录的现场探测快照。缺少有效快照时仍可提交现有证据。
         repair_steps:
           type: array
@@ -94,7 +97,6 @@ components:
           $ref: './common.yaml#/components/schemas/Uuid'
         incident_version:
           $ref: './common.yaml#/components/schemas/Version'
-      unevaluatedProperties: false
     ExecutionReviewReceipt:
       type: object
       allOf:
@@ -112,7 +114,6 @@ components:
           $ref: './common.yaml#/components/schemas/IncidentStatus'
         incident_version:
           $ref: './common.yaml#/components/schemas/Version'
-      unevaluatedProperties: false
     ReviewRecord:
       type: object
       allOf:
@@ -125,7 +126,6 @@ components:
           $ref: './common.yaml#/components/schemas/Uuid'
         created_at:
           $ref: './common.yaml#/components/schemas/UtcMillis'
-      unevaluatedProperties: false
     ExecutionReviewHistory:
       type: object
       allOf:
@@ -136,10 +136,10 @@ components:
         incident_version:
           $ref: './common.yaml#/components/schemas/Version'
         latest_probe_id:
-          $ref: './common.yaml#/components/schemas/Uuid'
+          allOf:
+            - $ref: './common.yaml#/components/schemas/Uuid'
           description: 存在最新有效同节点及同基线快照时提供。
         items:
           type: array
           items:
             $ref: '#/components/schemas/ReviewRecord'
-      unevaluatedProperties: false

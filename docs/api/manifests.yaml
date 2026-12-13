@@ -25,8 +25,7 @@ paths:
                   - data
                   properties:
                     code:
-                      type: integer
-                      const: 200
+                      $ref: ./common.yaml#/components/schemas/SuccessCode
                     data:
                       type: object
                       required:
@@ -63,8 +62,7 @@ paths:
                   - data
                   properties:
                     code:
-                      type: integer
-                      const: 200
+                      $ref: ./common.yaml#/components/schemas/SuccessCode
                     data:
                       $ref: '#/components/schemas/ManifestDetail'
                 - $ref: ./common.yaml#/components/schemas/BusinessError
@@ -94,8 +92,7 @@ paths:
                   - data
                   properties:
                     code:
-                      type: integer
-                      const: 200
+                      $ref: ./common.yaml#/components/schemas/SuccessCode
                     data:
                       $ref: '#/components/schemas/ValidateManifestResult'
                 - $ref: '#/components/schemas/ManifestError'
@@ -125,8 +122,7 @@ paths:
                   - data
                   properties:
                     code:
-                      type: integer
-                      const: 200
+                      $ref: ./common.yaml#/components/schemas/SuccessCode
                     data:
                       $ref: '#/components/schemas/ManifestDetail'
                 - $ref: '#/components/schemas/ManifestError'
@@ -156,8 +152,7 @@ paths:
                   - data
                   properties:
                     code:
-                      type: integer
-                      const: 200
+                      $ref: ./common.yaml#/components/schemas/SuccessCode
                     data:
                       $ref: '#/components/schemas/DryRunReport'
                 - $ref: ./common.yaml#/components/schemas/BusinessError
@@ -187,8 +182,7 @@ paths:
                   - data
                   properties:
                     code:
-                      type: integer
-                      const: 200
+                      $ref: ./common.yaml#/components/schemas/SuccessCode
                     data:
                       $ref: '#/components/schemas/DryRunReport'
                 - $ref: ./common.yaml#/components/schemas/BusinessError
@@ -220,8 +214,7 @@ paths:
                   - data
                   properties:
                     code:
-                      type: integer
-                      const: 200
+                      $ref: ./common.yaml#/components/schemas/SuccessCode
                     data:
                       $ref: '#/components/schemas/ActivationResult'
                 - $ref: ./common.yaml#/components/schemas/BusinessError
@@ -251,8 +244,7 @@ paths:
                   - data
                   properties:
                     code:
-                      type: integer
-                      const: 200
+                      $ref: ./common.yaml#/components/schemas/SuccessCode
                     data:
                       $ref: '#/components/schemas/ActivationResult'
                 - $ref: ./common.yaml#/components/schemas/BusinessError
@@ -294,22 +286,18 @@ components:
           minLength: 1
           description: 编辑器输入或前端表单生成的完整 YAML 文本。
     SaveDraftRequest:
-      description: 初次保存由服务端分配标识和版本，编辑时提交已读取的 manifest_id、version。更换目标节点须创建新基线。
+      description: 初次保存省略 manifest_id 和 version，由服务端分配。编辑时必须同时提交所读的 manifest_id 和 version。更换目标节点须创建新基线。
       allOf:
       - $ref: '#/components/schemas/ManifestInput'
-      oneOf:
-      - not:
-          anyOf:
-          - required:
-            - manifest_id
-          - required:
-            - version
-      - $ref: '#/components/schemas/ManifestVersionRef'
-      unevaluatedProperties: false
+      type: object
+      properties:
+        manifest_id:
+          $ref: ./common.yaml#/components/schemas/Uuid
+        version:
+          $ref: ./common.yaml#/components/schemas/Version
     ValidateManifestRequest:
       allOf:
       - $ref: '#/components/schemas/ManifestInput'
-      unevaluatedProperties: false
     ManifestSummary:
       allOf:
       - $ref: '#/components/schemas/ManifestVersionRef'
@@ -363,16 +351,21 @@ components:
       - type: object
         properties:
           data:
-            type: object
-            description: YAML 语法或字段校验失败时额外返回 issues，鉴权失败与状态冲突沿用公共错误结构。
-            properties:
-              issues:
-                type: array
-                items:
-                  $ref: '#/components/schemas/ValidationIssue'
-                minItems: 1
+            $ref: '#/components/schemas/ManifestErrorData'
+    ManifestErrorData:
+      type: object
+      allOf:
+      - $ref: ./common.yaml#/components/schemas/ErrorData
+      properties:
+        issues:
+          type: array
+          description: YAML 语法或字段校验失败时提供，鉴权失败与状态冲突时省略。
+          items:
+            $ref: '#/components/schemas/ValidationIssue'
+          minItems: 1
     ValidationIssue:
       type: object
+      description: 每条校验错误至少提供行号或字段路径之一。
       required:
       - message
       properties:
@@ -387,11 +380,6 @@ components:
           type: string
           minLength: 1
           description: 具体错误说明。
-      anyOf:
-      - required:
-        - line
-      - required:
-        - field
     ValidateManifestResult:
       type: object
       required:
@@ -403,7 +391,6 @@ components:
     DryRunRequest:
       allOf:
       - $ref: '#/components/schemas/ManifestVersionRef'
-      unevaluatedProperties: false
     RuleObservation:
       type: object
       required:
@@ -422,53 +409,33 @@ components:
         drifted:
           type: boolean
     DryRunReport:
+      type: object
+      description: 采集成功时须返回 valid_until 和 is_converged，即使有漂移也可成功。失败或超时时须返回 error，报告不能用于激活。
       allOf:
       - $ref: '#/components/schemas/ManifestVersionRef'
-      - type: object
-        required:
-        - probe_id
-        - node_id
-        - finished_at
-        - observations
-        properties:
-          probe_id:
-            $ref: ./common.yaml#/components/schemas/Uuid
-          node_id:
-            $ref: ./common.yaml#/components/schemas/Uuid
-          finished_at:
-            $ref: ./common.yaml#/components/schemas/UtcMillis
-          observations:
-            type: array
-            items:
-              $ref: '#/components/schemas/RuleObservation'
-      oneOf:
-      - type: object
-        required:
-        - status
-        - valid_until
-        - is_converged
-        properties:
-          status:
-            const: Succeeded
-            type: string
-          valid_until:
-            $ref: ./common.yaml#/components/schemas/UtcMillis
-          is_converged:
-            type: boolean
-      - type: object
-        required:
-        - status
-        - error
-        properties:
-          status:
-            type: string
-            enum:
-            - Failed
-            - Timeout
-          error:
-            type: string
-            minLength: 1
-            description: 脱敏的采集失败原因，指出失败项或缺失项。
+      required: [probe_id, node_id, finished_at, observations, status]
+      properties:
+        probe_id:
+          $ref: ./common.yaml#/components/schemas/Uuid
+        node_id:
+          $ref: ./common.yaml#/components/schemas/Uuid
+        finished_at:
+          $ref: ./common.yaml#/components/schemas/UtcMillis
+        observations:
+          type: array
+          items:
+            $ref: '#/components/schemas/RuleObservation'
+        status:
+          type: string
+          enum: [Succeeded, Failed, Timeout]
+        valid_until:
+          $ref: ./common.yaml#/components/schemas/UtcMillis
+        is_converged:
+          type: boolean
+        error:
+          type: string
+          minLength: 1
+          description: 脱敏的采集失败原因，指出失败项或缺失项。
     ActivateManifestRequest:
       allOf:
       - $ref: '#/components/schemas/ManifestVersionRef'
@@ -481,7 +448,6 @@ components:
             $ref: ./common.yaml#/components/schemas/Uuid
           probe_id:
             $ref: ./common.yaml#/components/schemas/Uuid
-      unevaluatedProperties: false
     ActivationResult:
       allOf:
       - $ref: '#/components/schemas/ManifestSummary'
