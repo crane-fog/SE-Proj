@@ -110,7 +110,6 @@ paths:
                       seq_no: {type: integer, minimum: 1}
                       parameter: {type: string, minLength: 1, description: 对应动作返回的可修改参数名。}
                       value: {type: string}
-              unevaluatedProperties: false
       responses:
         '200':
           description: 成功时返回新版计划；审查拒绝或版本已失效时返回业务错误。
@@ -131,8 +130,7 @@ components:
       required: [code, data]
       properties:
         code:
-          type: integer
-          const: 200
+          $ref: ./common.yaml#/components/schemas/SuccessCode
         data:
           type: object
     PlanVersionRef:
@@ -154,7 +152,6 @@ components:
       allOf:
         - $ref: '#/components/schemas/PlanVersionRef'
         - $ref: '#/components/schemas/PlanRequestId'
-      unevaluatedProperties: false
     RejectPlanRequest:
       type: object
       allOf:
@@ -166,7 +163,6 @@ components:
           type: string
           pattern: '\S'
           description: 重新规划时须遵守的约束。
-      unevaluatedProperties: false
     PlanDetail:
       type: object
       allOf:
@@ -189,10 +185,12 @@ components:
           items:
             $ref: '#/components/schemas/PlanAction'
         replaced_by:
-          $ref: './common.yaml#/components/schemas/Uuid'
+          allOf:
+            - $ref: './common.yaml#/components/schemas/Uuid'
           description: 有替代版本时返回该版本的计划 ID。
         execution_id:
-          $ref: './common.yaml#/components/schemas/Uuid'
+          allOf:
+            - $ref: './common.yaml#/components/schemas/Uuid'
           description: 已登记执行任务时返回。
     PlanAction:
       type: object
@@ -224,13 +222,13 @@ components:
           $ref: './common.yaml#/components/schemas/Uuid'
         status:
           type: string
-          const: Approved
+          enum: [Approved]
         phase:
           type: string
-          const: Queued
+          enum: [Queued]
         incident_status:
           type: string
-          const: Executing
+          enum: [Executing]
     RejectionReceipt:
       type: object
       allOf:
@@ -241,4 +239,4 @@ components:
           $ref: './common.yaml#/components/schemas/Uuid'
         status:
           type: string
-          const: Rejected
+          enum: [Rejected]

@@ -28,8 +28,7 @@ paths:
                       - data
                     properties:
                       code:
-                        type: integer
-                        const: 200
+                        $ref: ./common.yaml#/components/schemas/SuccessCode
                       data:
                         $ref: '#/components/schemas/ChatAccepted'
                   - $ref: ./common.yaml#/components/schemas/BusinessError
@@ -59,8 +58,7 @@ paths:
                       - data
                     properties:
                       code:
-                        type: integer
-                        const: 200
+                        $ref: ./common.yaml#/components/schemas/SuccessCode
                       data:
                         $ref: '#/components/schemas/ChatDetail'
                   - $ref: ./common.yaml#/components/schemas/BusinessError
@@ -68,6 +66,7 @@ components:
   schemas:
     ChatStatus:
       type: string
+      x-enum-varnames: [ChatQueued, ChatRunning, ChatCompleted, ChatCancelled, ChatFailed]
       enum:
         - Queued
         - Running
@@ -89,15 +88,17 @@ components:
         - $ref: '#/components/schemas/MessageText'
       properties:
         session_id:
-          $ref: ./common.yaml#/components/schemas/Uuid
+          allOf:
+            - $ref: ./common.yaml#/components/schemas/Uuid
           description: 追问时引用已有的交互会话。
         incident_id:
-          $ref: ./common.yaml#/components/schemas/Uuid
+          allOf:
+            - $ref: ./common.yaml#/components/schemas/Uuid
           description: 由故障页发起时关联已有事件。
         node_id:
-          $ref: ./common.yaml#/components/schemas/Uuid
+          allOf:
+            - $ref: ./common.yaml#/components/schemas/Uuid
           description: 针对特定节点提问时提供。
-      unevaluatedProperties: false
     ChatMessage:
       type: object
       required:

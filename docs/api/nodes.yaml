@@ -25,8 +25,7 @@ paths:
                       - data
                     properties:
                       code:
-                        type: integer
-                        const: 200
+                        $ref: ./common.yaml#/components/schemas/SuccessCode
                       data:
                         type: object
                         required:
@@ -67,8 +66,7 @@ paths:
                       - data
                     properties:
                       code:
-                        type: integer
-                        const: 200
+                        $ref: ./common.yaml#/components/schemas/SuccessCode
                       data:
                         $ref: '#/components/schemas/ManagedNode'
                   - $ref: ./common.yaml#/components/schemas/BusinessError
@@ -94,7 +92,8 @@ paths:
                   - type: object
                     required: [code, data]
                     properties:
-                      code: {type: integer, enum: [200]}
+                      code:
+                        $ref: ./common.yaml#/components/schemas/SuccessCode
                       data:
                         $ref: '#/components/schemas/ManagedNode'
                   - $ref: ./common.yaml#/components/schemas/BusinessError
@@ -113,9 +112,7 @@ paths:
         content:
           application/json:
             schema:
-              allOf:
-                - $ref: '#/components/schemas/NodeRef'
-              unevaluatedProperties: false
+              $ref: '#/components/schemas/NodeRef'
       responses:
         '200':
           description: 测试节点 SSH 连通性。未登录或无权访问时业务码为 403。
@@ -129,8 +126,7 @@ paths:
                       - data
                     properties:
                       code:
-                        type: integer
-                        const: 200
+                        $ref: ./common.yaml#/components/schemas/SuccessCode
                       data:
                         $ref: '#/components/schemas/ConnectionResult'
                   - $ref: ./common.yaml#/components/schemas/BusinessError
@@ -146,9 +142,7 @@ paths:
         content:
           application/json:
             schema:
-              allOf:
-                - $ref: '#/components/schemas/NodeRef'
-              unevaluatedProperties: false
+              $ref: '#/components/schemas/NodeRef'
       responses:
         '200':
           description: 移除已下线节点。未登录或无权访问时业务码为 403。
@@ -162,8 +156,7 @@ paths:
                       - data
                     properties:
                       code:
-                        type: integer
-                        const: 200
+                        $ref: ./common.yaml#/components/schemas/SuccessCode
                       data:
                         $ref: '#/components/schemas/RemovalReceipt'
                   - $ref: ./common.yaml#/components/schemas/BusinessError
@@ -214,7 +207,6 @@ components:
           format: password
       required:
         - private_key
-      unevaluatedProperties: false
     NodeHealthStatus:
       type: string
       enum: [Unknown, Online, Offline]
@@ -243,14 +235,6 @@ components:
       allOf:
         - $ref: '#/components/schemas/NodeRef'
         - $ref: '#/components/schemas/NodeAddress'
-        - if:
-            properties:
-              host_key_mismatch:
-                const: true
-          then:
-            properties:
-              health_status:
-                const: Offline
       properties:
         health_status:
           $ref: '#/components/schemas/NodeHealthStatus'
@@ -263,7 +247,6 @@ components:
         - port
         - health_status
         - host_key_mismatch
-      unevaluatedProperties: false
     RemovalReceipt:
       type: object
       allOf:
@@ -273,39 +256,35 @@ components:
           $ref: ./common.yaml#/components/schemas/UtcMillis
       required:
         - removed_at
-      unevaluatedProperties: false
     ConnectionResult:
       oneOf:
-        - type: object
-          allOf:
-            - $ref: '#/components/schemas/NodeRef'
-          properties:
-            connected:
-              type: boolean
-              const: true
-            hostname:
-              type: string
-              minLength: 1
-            os_version:
-              type: string
-              minLength: 1
-          required:
-            - connected
-            - hostname
-            - os_version
-          unevaluatedProperties: false
-        - type: object
-          allOf:
-            - $ref: '#/components/schemas/NodeRef'
-          properties:
-            connected:
-              type: boolean
-              const: false
-            reason:
-              type: string
-              minLength: 1
-              description: 可显示的脱敏失败原因。
-          required:
-            - connected
-            - reason
-          unevaluatedProperties: false
+        - $ref: '#/components/schemas/ConnectionSuccess'
+        - $ref: '#/components/schemas/ConnectionFailure'
+    ConnectionSuccess:
+      type: object
+      allOf:
+        - $ref: '#/components/schemas/NodeRef'
+      required: [connected, hostname, os_version]
+      properties:
+        connected:
+          type: boolean
+          enum: [true]
+        hostname:
+          type: string
+          minLength: 1
+        os_version:
+          type: string
+          minLength: 1
+    ConnectionFailure:
+      type: object
+      allOf:
+        - $ref: '#/components/schemas/NodeRef'
+      required: [connected, reason]
+      properties:
+        connected:
+          type: boolean
+          enum: [false]
+        reason:
+          type: string
+          minLength: 1
+          description: 可显示的脱敏失败原因。

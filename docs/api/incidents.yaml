@@ -19,8 +19,7 @@ paths:
                       - data
                     properties:
                       code:
-                        type: integer
-                        const: 200
+                        $ref: ./common.yaml#/components/schemas/SuccessCode
                       data:
                         $ref: '#/components/schemas/Overview'
                   - $ref: ./common.yaml#/components/schemas/BusinessError
@@ -55,8 +54,7 @@ paths:
                       - data
                     properties:
                       code:
-                        type: integer
-                        const: 200
+                        $ref: ./common.yaml#/components/schemas/SuccessCode
                       data:
                         type: object
                         required:
@@ -93,8 +91,7 @@ paths:
                       - data
                     properties:
                       code:
-                        type: integer
-                        const: 200
+                        $ref: ./common.yaml#/components/schemas/SuccessCode
                       data:
                         $ref: '#/components/schemas/IncidentDetail'
                   - $ref: ./common.yaml#/components/schemas/BusinessError
@@ -124,8 +121,7 @@ paths:
                       - data
                     properties:
                       code:
-                        type: integer
-                        const: 200
+                        $ref: ./common.yaml#/components/schemas/SuccessCode
                       data:
                         type: object
                         required:
@@ -162,8 +158,7 @@ paths:
                       - data
                     properties:
                       code:
-                        type: integer
-                        const: 200
+                        $ref: ./common.yaml#/components/schemas/SuccessCode
                       data:
                         $ref: '#/components/schemas/IncidentSummary'
                   - $ref: ./common.yaml#/components/schemas/BusinessError
@@ -193,8 +188,7 @@ paths:
                       - data
                     properties:
                       code:
-                        type: integer
-                        const: 200
+                        $ref: ./common.yaml#/components/schemas/SuccessCode
                       data:
                         $ref: '#/components/schemas/IncidentSummary'
                   - $ref: ./common.yaml#/components/schemas/BusinessError
@@ -224,7 +218,8 @@ paths:
                   - type: object
                     required: [code, data]
                     properties:
-                      code: {type: integer, enum: [200]}
+                      code:
+                        $ref: ./common.yaml#/components/schemas/SuccessCode
                       data:
                         $ref: '#/components/schemas/ResolutionReceipt'
                   - $ref: ./common.yaml#/components/schemas/BusinessError
@@ -259,8 +254,7 @@ paths:
                       - data
                     properties:
                       code:
-                        type: integer
-                        const: 200
+                        $ref: ./common.yaml#/components/schemas/SuccessCode
                       data:
                         $ref: '#/components/schemas/Execution'
                   - $ref: ./common.yaml#/components/schemas/BusinessError
@@ -311,8 +305,6 @@ components:
       description: 漂移触发的事件须返回基线、规则、连续漂移次数和最近一次观测时间。主动排障可仅凭用户描述创建事件，尚无漂移时省略这些字段。
       allOf:
         - $ref: '#/components/schemas/IncidentVersion'
-      dependentRequired:
-        drift_count: [manifest_id, rule_key, last_seen_at]
       required:
         - node_id
         - status
@@ -329,7 +321,8 @@ components:
         opened_at:
           $ref: ./common.yaml#/components/schemas/UtcMillis
         last_seen_at:
-          $ref: ./common.yaml#/components/schemas/UtcMillis
+          allOf:
+            - $ref: ./common.yaml#/components/schemas/UtcMillis
           description: 最近一次观测到漂移的时间。
         drift_count:
           type: integer
@@ -338,13 +331,12 @@ components:
       type: object
       allOf:
         - $ref: '#/components/schemas/IncidentSummary'
-      dependentRequired:
-        drift_count: [latest_observation]
       required:
         - matched_memories
       properties:
         latest_observation:
-          $ref: '#/components/schemas/Observation'
+          allOf:
+            - $ref: '#/components/schemas/Observation'
           description: 漂移事件返回最新探测快照。主动排障尚无快照时省略。
         matched_memories:
           type: array
@@ -464,7 +456,6 @@ components:
       type: object
       allOf:
         - $ref: '#/components/schemas/IncidentVersion'
-      unevaluatedProperties: false
     ResolveIncidentRequest:
       type: object
       allOf:

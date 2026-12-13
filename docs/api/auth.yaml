@@ -71,7 +71,8 @@ paths:
                   - type: object
                     required: [code, data]
                     properties:
-                      code: { type: integer, const: 200 }
+                      code:
+                        $ref: ./common.yaml#/components/schemas/SuccessCode
                       data: { type: object, maxProperties: 0 }
                   - $ref: './common.yaml#/components/schemas/BusinessError'
 components:
@@ -89,10 +90,13 @@ components:
           enum: [Viewer, Operator, Admin]
     SessionResult:
       oneOf:
-        - type: object
-          required: [code, data]
-          properties:
-            code: { type: integer, const: 200 }
-            data:
-              $ref: '#/components/schemas/SessionUser'
+        - $ref: '#/components/schemas/SessionSuccess'
         - $ref: './common.yaml#/components/schemas/BusinessError'
+    SessionSuccess:
+      type: object
+      required: [code, data]
+      properties:
+        code:
+          $ref: './common.yaml#/components/schemas/SuccessCode'
+        data:
+          $ref: '#/components/schemas/SessionUser'

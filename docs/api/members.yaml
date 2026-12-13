@@ -25,8 +25,7 @@ paths:
                       - data
                     properties:
                       code:
-                        type: integer
-                        const: 200
+                        $ref: ./common.yaml#/components/schemas/SuccessCode
                       data:
                         type: object
                         required:
@@ -63,8 +62,7 @@ paths:
                       - data
                     properties:
                       code:
-                        type: integer
-                        const: 200
+                        $ref: ./common.yaml#/components/schemas/SuccessCode
                       data:
                         $ref: '#/components/schemas/Member'
                   - $ref: ./common.yaml#/components/schemas/BusinessError
@@ -94,8 +92,7 @@ paths:
                       - data
                     properties:
                       code:
-                        type: integer
-                        const: 200
+                        $ref: ./common.yaml#/components/schemas/SuccessCode
                       data:
                         $ref: '#/components/schemas/Member'
                   - $ref: ./common.yaml#/components/schemas/BusinessError
@@ -111,9 +108,7 @@ paths:
         content:
           application/json:
             schema:
-              allOf:
-                - $ref: '#/components/schemas/MemberRef'
-              unevaluatedProperties: false
+              $ref: '#/components/schemas/MemberRef'
       responses:
         '200':
           description: 停用成员账号。未登录或无权访问时业务码为 403。
@@ -127,8 +122,7 @@ paths:
                       - data
                     properties:
                       code:
-                        type: integer
-                        const: 200
+                        $ref: ./common.yaml#/components/schemas/SuccessCode
                       data:
                         $ref: '#/components/schemas/Member'
                   - $ref: ./common.yaml#/components/schemas/BusinessError
@@ -174,7 +168,6 @@ components:
           $ref: '#/components/schemas/Role'
       required:
         - role
-      unevaluatedProperties: false
     Member:
       type: object
       allOf:
@@ -200,4 +193,3 @@ components:
         - status
         - created_at
         - updated_at
-      unevaluatedProperties: false

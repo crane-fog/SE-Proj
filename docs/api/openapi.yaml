@@ -1,4 +1,6 @@
-openapi: 3.2.1
+openapi: 3.0.3
+# 在仓库根目录使用 OpenAPI Generator CLI 7.27.0 生成 Go 模型，输出到独立临时目录后在该目录执行 go build ./...
+# java -jar 7.27.0.jar generate -g go -i docs/api/openapi.yaml -o <out> --global-property models,modelDocs=false,modelTests=false,supportingFiles
 info:
   title: 运维 Agent 前后端 API
   version: 1.2.0

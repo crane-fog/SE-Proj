@@ -28,8 +28,7 @@ paths:
                       - data
                     properties:
                       code:
-                        type: integer
-                        const: 200
+                        $ref: ./common.yaml#/components/schemas/SuccessCode
                       data:
                         type: object
                         required:
@@ -66,8 +65,7 @@ paths:
                       - data
                     properties:
                       code:
-                        type: integer
-                        const: 200
+                        $ref: ./common.yaml#/components/schemas/SuccessCode
                       data:
                         $ref: '#/components/schemas/ActiveMemory'
                   - $ref: ./common.yaml#/components/schemas/BusinessError
@@ -91,8 +89,7 @@ paths:
                       - data
                     properties:
                       code:
-                        type: integer
-                        const: 200
+                        $ref: ./common.yaml#/components/schemas/SuccessCode
                       data:
                         type: object
                         required:
@@ -134,8 +131,7 @@ paths:
                       - data
                     properties:
                       code:
-                        type: integer
-                        const: 200
+                        $ref: ./common.yaml#/components/schemas/SuccessCode
                       data:
                         $ref: '#/components/schemas/MemoryConfirmation'
                   - $ref: ./common.yaml#/components/schemas/BusinessError
@@ -165,8 +161,7 @@ paths:
                       - data
                     properties:
                       code:
-                        type: integer
-                        const: 200
+                        $ref: ./common.yaml#/components/schemas/SuccessCode
                       data:
                         type: object
                         allOf:
@@ -174,7 +169,7 @@ paths:
                         properties:
                           status:
                             type: string
-                            const: Discarded
+                            enum: [Discarded]
                   - $ref: ./common.yaml#/components/schemas/BusinessError
   /api/v1/memories/edit:
     post:
@@ -202,8 +197,7 @@ paths:
                       - data
                     properties:
                       code:
-                        type: integer
-                        const: 200
+                        $ref: ./common.yaml#/components/schemas/SuccessCode
                       data:
                         $ref: '#/components/schemas/ActiveMemory'
                   - $ref: ./common.yaml#/components/schemas/BusinessError
@@ -233,8 +227,7 @@ paths:
                       - data
                     properties:
                       code:
-                        type: integer
-                        const: 200
+                        $ref: ./common.yaml#/components/schemas/SuccessCode
                       data:
                         type: object
                         allOf:
@@ -242,7 +235,7 @@ paths:
                         properties:
                           status:
                             type: string
-                            const: Archived
+                            enum: [Archived]
                   - $ref: ./common.yaml#/components/schemas/BusinessError
 components:
   schemas:
@@ -279,13 +272,14 @@ components:
           $ref: ./common.yaml#/components/schemas/Uuid
         status:
           type: string
-          const: Active
+          enum: [Active]
         hit_count:
           type: integer
           minimum: 0
           description: 经人工确认的复用次数。
         last_verified_at:
-          $ref: ./common.yaml#/components/schemas/UtcMillis
+          allOf:
+            - $ref: ./common.yaml#/components/schemas/UtcMillis
           description: 存在最近验证时间时返回。
     MemoryDraft:
       type: object
@@ -301,7 +295,7 @@ components:
           $ref: ./common.yaml#/components/schemas/Uuid
         status:
           type: string
-          const: PendingReview
+          enum: [PendingReview]
         referenced_memory_ids:
           type: array
           items:
@@ -315,6 +309,7 @@ components:
             - $ref: '#/components/schemas/MemoryVersion'
           description: 服务端推荐的一条有效记忆及其版本，可为原条目在同一版本链上的 Active 后继。没有推荐目标时省略。
     ConfirmDraftRequest:
+      description: 省略 decision 或选择 Create 时不得传入目标字段。Reuse 或 Replace 必须同时提交 reviewed_memory_id 和 reviewed_memory_version。
       type: object
       allOf:
         - $ref: '#/components/schemas/MemoryVersion'
@@ -328,18 +323,6 @@ components:
           $ref: ./common.yaml#/components/schemas/Uuid
         reviewed_memory_version:
           $ref: ./common.yaml#/components/schemas/Version
-      if:
-        required: [decision]
-        properties:
-          decision:
-            enum: [Reuse, Replace]
-      then:
-        required: [reviewed_memory_id, reviewed_memory_version]
-      else:
-        properties:
-          reviewed_memory_id: false
-          reviewed_memory_version: false
-      unevaluatedProperties: false
     MemoryConfirmation:
       type: object
       required:
@@ -367,7 +350,6 @@ components:
       type: object
       allOf:
         - $ref: '#/components/schemas/MemoryVersion'
-      unevaluatedProperties: false
     EditActiveMemoryRequest:
       type: object
       allOf:
@@ -381,7 +363,6 @@ components:
             type: string
             minLength: 1
           minItems: 1
-      unevaluatedProperties: false
     MemoryContentFields:
       type: object
       properties:
