@@ -1,5 +1,5 @@
 -- +goose Up
--- Requires SQLite >= 3.38 (built-in JSON). Enable foreign_keys on EVERY connection before migrations.
+-- Requires SQLite >= 3.38 with JSON. Set foreign_keys=ON, busy_timeout=5000 and recursive_triggers=ON on every connection.
 -- Goose runs this migration in a transaction; do not use GORM AutoMigrate to replace it.
 
 -- 用户与角色；停用保留历史关联
@@ -32,6 +32,7 @@ CREATE TABLE nodes (
     ssh_user TEXT NOT NULL,
     credential_id TEXT NOT NULL REFERENCES credentials(id),
     host_key_fingerprint TEXT NOT NULL,
+    host_key_mismatch INTEGER NOT NULL DEFAULT 0 CHECK(host_key_mismatch IN (0,1)),
     health_status TEXT NOT NULL DEFAULT 'Unknown' CHECK(health_status IN ('Unknown','Online','Offline')),
     consecutive_failures INTEGER NOT NULL DEFAULT 0 CHECK(consecutive_failures >= 0),
     last_probe_at INTEGER,
@@ -68,6 +69,7 @@ CREATE TABLE manifests (
     schedule_status TEXT NOT NULL DEFAULT 'Pending' CHECK(schedule_status IN ('Pending','Ready','Failed','Stopped')),
     schedule_error TEXT,
     activation_request_id TEXT UNIQUE,
+    activation_probe_id TEXT REFERENCES probe_runs(id),
     created_by TEXT NOT NULL REFERENCES users(id),
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL ,
@@ -118,23 +120,25 @@ CREATE TABLE incidents (
     initial_message TEXT,
     status TEXT NOT NULL DEFAULT 'Open' CHECK(status IN ('Open','Diagnosing','PendingApproval','Executing','Escalated','Resolved')),
     version INTEGER NOT NULL DEFAULT 1 CHECK(version > 0),
-    drift_count INTEGER NOT NULL DEFAULT 1 CHECK(drift_count > 0),
+    drift_count INTEGER NOT NULL DEFAULT 0 CHECK(drift_count >= 0),
     latest_probe_id TEXT REFERENCES probe_runs(id),
     opened_at INTEGER NOT NULL,
-    last_seen_at INTEGER NOT NULL,
+    last_seen_at INTEGER,
     resolved_at INTEGER,
     close_reason TEXT ,
     FOREIGN KEY(manifest_id, node_id) REFERENCES manifests(id, node_id),
     FOREIGN KEY(node_id) REFERENCES nodes(id),
-    CHECK((source = 'Drift' AND manifest_id IS NOT NULL AND rule_key IS NOT NULL AND latest_probe_id IS NOT NULL) OR (source = 'Interactive' AND initial_message IS NOT NULL)),
+    CHECK((source = 'Drift' AND manifest_id IS NOT NULL AND rule_key IS NOT NULL
+           AND latest_probe_id IS NOT NULL AND drift_count > 0 AND last_seen_at IS NOT NULL)
+          OR (source = 'Interactive' AND initial_message IS NOT NULL)),
     CHECK((status = 'Resolved' AND resolved_at IS NOT NULL) OR (status <> 'Resolved' AND resolved_at IS NULL))
 );
 
 -- 自主诊断、驳回重规划和交互对话
 CREATE TABLE diagnosis_sessions (
     id TEXT NOT NULL PRIMARY KEY,
-    incident_id TEXT NOT NULL REFERENCES incidents(id),
-    node_id TEXT NOT NULL REFERENCES nodes(id),
+    incident_id TEXT REFERENCES incidents(id),
+    node_id TEXT REFERENCES nodes(id),
     mode TEXT NOT NULL CHECK(mode IN ('Automatic','Interactive')),
     initiated_by TEXT REFERENCES users(id),
     status TEXT NOT NULL CHECK(status IN ('Queued','Running','WaitingApproval','Completed','Cancelled','Failed')),
@@ -145,7 +149,9 @@ CREATE TABLE diagnosis_sessions (
     turn_count INTEGER NOT NULL DEFAULT 0 CHECK(turn_count >= 0),
     max_turns INTEGER NOT NULL CHECK(max_turns > 0),
     created_at INTEGER NOT NULL,
-    finished_at INTEGER
+    finished_at INTEGER,
+    CHECK((incident_id IS NOT NULL AND node_id IS NOT NULL)
+          OR (mode = 'Interactive' AND incident_id IS NULL AND node_id IS NULL))
 );
 
 -- 脱敏诊断轨迹与安全审查证据
@@ -165,7 +171,7 @@ CREATE TABLE diagnostic_steps (
 CREATE TABLE plans (
     id TEXT NOT NULL PRIMARY KEY,
     incident_id TEXT NOT NULL REFERENCES incidents(id),
-    session_id TEXT REFERENCES diagnosis_sessions(id),
+    session_id TEXT NOT NULL REFERENCES diagnosis_sessions(id),
     version INTEGER NOT NULL CHECK(version > 0),
     status TEXT NOT NULL DEFAULT 'Pending' CHECK(status IN ('Pending','Approved','Rejected','Superseded')),
     root_cause TEXT NOT NULL,
@@ -173,6 +179,7 @@ CREATE TABLE plans (
     replaced_by TEXT UNIQUE REFERENCES plans(id),
     reviewed_by TEXT REFERENCES users(id),
     reviewed_at INTEGER,
+    reject_request_id TEXT UNIQUE,
     reject_constraint TEXT,
     created_at INTEGER NOT NULL ,
     UNIQUE(incident_id, version),
@@ -251,18 +258,21 @@ CREATE TABLE node_runtime (
     updated_at INTEGER NOT NULL
 );
 
--- 人工修复及失败/不确定执行的核查证据；无自动执行记录时也可记录
+-- 普通人工结案与执行隔离核查；仅隔离核查关联执行
 CREATE TABLE manual_reviews (
     id TEXT NOT NULL PRIMARY KEY,
     incident_id TEXT NOT NULL REFERENCES incidents(id),
     execution_id TEXT REFERENCES executions(id),
     request_id TEXT NOT NULL UNIQUE,
+    request_incident_version INTEGER NOT NULL CHECK(request_incident_version > 0),
+    receipt_json TEXT NOT NULL CHECK(json_valid(receipt_json) AND json_type(receipt_json) = 'object'),
     reviewer_id TEXT NOT NULL REFERENCES users(id),
-    remote_ended INTEGER NOT NULL CHECK(remote_ended IN (0,1)),
+    remote_ended INTEGER CHECK(remote_ended IN (0,1)),
     probe_id TEXT REFERENCES probe_runs(id),
     evidence TEXT NOT NULL,
     repair_steps_json TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(repair_steps_json) AND json_type(repair_steps_json) = 'array'),
-    created_at INTEGER NOT NULL
+    created_at INTEGER NOT NULL,
+    CHECK((execution_id IS NULL AND remote_ended IS NULL) OR (execution_id IS NOT NULL AND remote_ended IS NOT NULL))
 );
 
 -- 待审草案与长期记忆共用一张状态表
@@ -275,7 +285,7 @@ CREATE TABLE memories (
     root_cause TEXT NOT NULL,
     remediation_steps_json TEXT NOT NULL CHECK(json_valid(remediation_steps_json) AND json_type(remediation_steps_json) = 'array'),
     scope_tags_json TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(scope_tags_json) AND json_type(scope_tags_json) = 'array'),
-    decision TEXT CHECK(decision IN ('Add','Reuse','Supersede')),
+    decision TEXT CHECK(decision IN ('Create','Reuse','Replace')),
     target_memory_id TEXT REFERENCES memories(id),
     superseded_by TEXT UNIQUE REFERENCES memories(id),
     is_modified INTEGER NOT NULL DEFAULT 0 CHECK(is_modified IN (0,1)),
@@ -287,7 +297,12 @@ CREATE TABLE memories (
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL ,
     CHECK(target_memory_id IS NULL OR target_memory_id <> id),
-    CHECK((decision IS NULL AND target_memory_id IS NULL) OR (decision = 'Add' AND target_memory_id IS NULL) OR (decision IN ('Reuse','Supersede') AND target_memory_id IS NOT NULL)),
+    CHECK(
+        CASE
+            WHEN decision IS NULL OR decision = 'Create' THEN target_memory_id IS NULL
+            ELSE target_memory_id IS NOT NULL
+        END
+    ),
     CHECK(superseded_by IS NULL OR superseded_by <> id)
 );
 
@@ -321,6 +336,7 @@ CREATE TABLE audit_logs (
     detail_json TEXT NOT NULL CHECK(json_valid(detail_json) AND json_type(detail_json) = 'object'),
     created_at INTEGER NOT NULL
 );
+CREATE UNIQUE INDEX ux_nodes_active_endpoint ON nodes(host, port) WHERE removed_at IS NULL;
 CREATE UNIQUE INDEX ux_incidents_unresolved ON incidents(node_id, manifest_id, rule_key) WHERE source = 'Drift' AND status <> 'Resolved';
 CREATE UNIQUE INDEX ux_plans_pending ON plans(incident_id) WHERE status = 'Pending';
 CREATE INDEX ix_incidents_status ON incidents(status, last_seen_at);
@@ -341,7 +357,7 @@ CREATE TRIGGER audit_no_delete BEFORE DELETE ON audit_logs BEGIN SELECT RAISE(AB
 -- Destructive rollback: development/reset only, back up production first.
 DROP TRIGGER audit_no_update;
 DROP TRIGGER audit_no_delete;
--- Break deferred manifest/version cycle before dropping tables.
+-- Defer cyclic references between manifests, versions and activation probes until commit.
 PRAGMA defer_foreign_keys = ON;
 DROP TABLE audit_logs;
 DROP TABLE session_memories;
