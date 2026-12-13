@@ -73,7 +73,7 @@ paths:
       operationId: validateManifest
       tags:
       - 基线
-      summary: 校验编辑器或表单提交的基线
+      summary: 校验基线 YAML
       description: Operator 或 Admin 可在保存前验证语法与 Schema。返回的字段路径与行号可供编辑器定位错误。
       requestBody:
         required: true
@@ -198,8 +198,9 @@ paths:
       tags:
       - 基线
       summary: 用有效试运行报告激活基线
-      description: Operator 或 Admin 提交当前版本和同一节点、同一版本下已完整成功且在有效期内的试运行引用。单事务登记激活及调度任务。同一 request_id 同参重试返回原受理结果，参数变化或原报告失效时返回业务错误。持久化后可能仍待注册，只有调度
-        Ready 后才显示已激活。
+      description: |
+        Operator、Admin 可用。先按 request_id 查询受理记录。已受理的同参重试直接返回原结果，不再校验草稿状态或报告有效期。同一标识对应不同参数时返回业务码 400。
+        首次受理时校验当前草稿版本，确认试运行报告属于同一节点和基线版本、采集完整成功且未过期。激活与调度任务一并登记，调度状态为 Ready 后才显示已激活。
       requestBody:
         required: true
         content:
@@ -269,10 +270,14 @@ components:
           $ref: ./common.yaml#/components/schemas/Version
     ManifestInput:
       type: object
+      description: |
+        校验和保存统一接收 YAML 文本。图形表单由前端转换为 YAML。
+        systemd 服务、Docker 容器、端口、证书和资源阈值等规则的字段由详细设计中的基线与探针规范定义，前后端共用该规范。
       required:
       - node_id
       - name
       - interval_sec
+      - yaml_content
       properties:
         node_id:
           $ref: ./common.yaml#/components/schemas/Uuid
@@ -287,16 +292,7 @@ components:
         yaml_content:
           type: string
           minLength: 1
-          description: 编辑器提交的完整 YAML 原文。
-        form:
-          type: object
-          minProperties: 1
-          description: 图形表单生成的完整声明式文档，以 JSON 对象表示。字段与 YAML 的映射键、数组及值类型一一对应，由服务端转换成 YAML 并执行同一套规则校验。
-      oneOf:
-      - required:
-        - yaml_content
-      - required:
-        - form
+          description: 编辑器输入或前端表单生成的完整 YAML 文本。
     SaveDraftRequest:
       description: 初次保存由服务端分配标识和版本，编辑时提交已读取的 manifest_id、version。更换目标节点须创建新基线。
       allOf:
@@ -368,7 +364,7 @@ components:
         properties:
           data:
             type: object
-            description: YAML 语法、字段或表单校验失败时返回 issues；鉴权与状态冲突沿用公共错误结构。
+            description: YAML 语法或字段校验失败时额外返回 issues，鉴权失败与状态冲突沿用公共错误结构。
             properties:
               issues:
                 type: array
@@ -403,7 +399,7 @@ components:
       properties:
         yaml_content:
           type: string
-          description: 校验通过的 YAML 原文，表单提交时返回服务端转换生成的文本。
+          description: 校验通过的 YAML 原文。
     DryRunRequest:
       allOf:
       - $ref: '#/components/schemas/ManifestVersionRef'
