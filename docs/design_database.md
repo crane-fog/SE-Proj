@@ -1,8 +1,8 @@
-# 数据库设计
+## 数据库设计
 
 依据：Issue #38、SRS v1.3、概要设计与 ADR-01/03/04。SQLite 为唯一数据库，Goose 负责迁移，GORM 负责访问。交付不包含 HTTP 接口或服务端业务实现。
 
-## 1. 整体结构与约定
+### 1. 整体结构与约定
 
 21 张表按基础设施（用户、凭据、节点、基线与探测）、安全策略、故障诊断与修复执行、长期记忆、审计划分。用户/节点/基线 → 事件 → 会话/计划 → 执行/逐步结果构成证据链；Outbox 与节点运行态承载可靠调度及隔离；记忆关联来源事件和命中会话。
 
@@ -15,11 +15,11 @@
 - 启动时由应用生成管理员密码哈希与密钥，不在迁移中写默认密码、API Key 或主密钥。节点凭据须为 SSH 类型，模型凭据须为 LLM 类型，由服务端验证。
 - 命令模板禁止内嵌明文秘密；输出、快照、错误、审计及记忆落盘前必须脱敏。审计触发器防普通 UPDATE/DELETE，不声称防有数据库文件权限的宿主机管理员篡改；文件权限与备份由部署层保障。
 
-## 2. 表与字段
+### 2. 表与字段
 
 SQL 定义同时给出类型、默认值与单字段约束；表级外键、组合唯一约束详见迁移。
 
-### `users`
+#### `users`
 
 用户与角色；停用保留历史关联。
 
@@ -33,7 +33,7 @@ SQL 定义同时给出类型、默认值与单字段约束；表级外键、组�
 | `created_at` | `INTEGER NOT NULL` | 创建时间 |
 | `updated_at` | `INTEGER NOT NULL` | 更新时间 |
 
-### `credentials`
+#### `credentials`
 
 统一加密凭据；主密钥不进入数据库。
 
@@ -46,7 +46,7 @@ SQL 定义同时给出类型、默认值与单字段约束；表级外键、组�
 | `created_at` | `INTEGER NOT NULL` | 创建时间 |
 | `updated_at` | `INTEGER NOT NULL` | 轮换时间 |
 
-### `nodes`
+#### `nodes`
 
 受管节点；移除采用软删除。
 
@@ -67,7 +67,7 @@ SQL 定义同时给出类型、默认值与单字段约束；表级外键、组�
 | `created_at` | `INTEGER NOT NULL` | 创建时间 |
 | `updated_at` | `INTEGER NOT NULL` | 更新时间 |
 
-### `llm_policies`
+#### `llm_policies`
 
 单例模型与安全策略配置。
 
@@ -87,7 +87,7 @@ SQL 定义同时给出类型、默认值与单字段约束；表级外键、组�
 | `updated_by` | `TEXT NOT NULL REFERENCES users(id)` | 最近配置管理员 |
 | `updated_at` | `INTEGER NOT NULL` | 更新时间 |
 
-### `manifests`
+#### `manifests`
 
 基线稳定身份与当前版本指针。
 
@@ -105,7 +105,7 @@ SQL 定义同时给出类型、默认值与单字段约束；表级外键、组�
 | `created_at` | `INTEGER NOT NULL` | 创建时间 |
 | `updated_at` | `INTEGER NOT NULL` | 更新时间 |
 
-### `manifest_versions`
+#### `manifest_versions`
 
 不可变基线内容快照；试运行证据按版本绑定。
 
@@ -119,7 +119,7 @@ SQL 定义同时给出类型、默认值与单字段约束；表级外键、组�
 | `created_by` | `TEXT NOT NULL REFERENCES users(id)` | 本版本作者 |
 | `created_at` | `INTEGER NOT NULL` | 创建时间 |
 
-### `probe_runs`
+#### `probe_runs`
 
 一次完整探测，失败与有效漂移分开存储。
 
@@ -138,7 +138,7 @@ SQL 定义同时给出类型、默认值与单字段约束；表级外键、组�
 | `finished_at` | `INTEGER` | 完成时间 |
 | `valid_until` | `INTEGER` | 试运行报告有效截止时间 |
 
-### `incidents`
+#### `incidents`
 
 逻辑故障事件；复检失败进入 Escalated。
 
@@ -159,7 +159,7 @@ SQL 定义同时给出类型、默认值与单字段约束；表级外键、组�
 | `resolved_at` | `INTEGER` | 关闭时间 |
 | `close_reason` | `TEXT` | 关闭原因 |
 
-### `diagnosis_sessions`
+#### `diagnosis_sessions`
 
 自主诊断、驳回重规划和交互对话。
 
@@ -180,7 +180,7 @@ SQL 定义同时给出类型、默认值与单字段约束；表级外键、组�
 | `created_at` | `INTEGER NOT NULL` | 创建时间 |
 | `finished_at` | `INTEGER` | 结束时间 |
 
-### `diagnostic_steps`
+#### `diagnostic_steps`
 
 脱敏诊断轨迹与安全审查证据。
 
@@ -195,7 +195,7 @@ SQL 定义同时给出类型、默认值与单字段约束；表级外键、组�
 | `redacted_observation` | `TEXT` | 本轮脱敏观测摘要 |
 | `created_at` | `INTEGER NOT NULL` | 记录时间 |
 
-### `plans`
+#### `plans`
 
 不可变版本化修复计划；审批只改状态与审批元数据。
 
@@ -214,7 +214,7 @@ SQL 定义同时给出类型、默认值与单字段约束；表级外键、组�
 | `reject_constraint` | `TEXT` | 驳回约束 |
 | `created_at` | `INTEGER NOT NULL` | 创建时间 |
 
-### `plan_actions`
+#### `plan_actions`
 
 计划内不可变有序命令；凭据通过执行期引用注入。
 
@@ -228,7 +228,7 @@ SQL 定义同时给出类型、默认值与单字段约束；表级外键、组�
 | `review_evidence_json` | `TEXT NOT NULL CHECK(json_valid(review_evidence_json) AND json_type(review_evidence_json) = 'object')` | 适用安全检查证据、命令摘要 |
 | `preconditions_json` | `TEXT NOT NULL CHECK(json_valid(preconditions_json) AND json_type(preconditions_json) = 'object')` | 本步骤预期前提，允许前序动作的预期变化 |
 
-### `executions`
+#### `executions`
 
 每个获批版本至多一次执行；结果未知不重发。
 
@@ -247,7 +247,7 @@ SQL 定义同时给出类型、默认值与单字段约束；表级外键、组�
 | `created_at` | `INTEGER NOT NULL` | 批准时间 |
 | `finished_at` | `INTEGER` | 确定终态时间，未知状态为空 |
 
-### `action_results`
+#### `action_results`
 
 命令下发意图与逐步结果；意图必须先提交再 SSH。
 
@@ -262,7 +262,7 @@ SQL 定义同时给出类型、默认值与单字段约束；表级外键、组�
 | `intent_at` | `INTEGER` | 下发意图时间，Skipped 可空 |
 | `finished_at` | `INTEGER` | 确认完成时间 |
 
-### `outbox_tasks`
+#### `outbox_tasks`
 
 可靠工作队列，覆盖诊断、重规划、执行、蒸馏与调度恢复。
 
@@ -281,7 +281,7 @@ SQL 定义同时给出类型、默认值与单字段约束；表级外键、组�
 | `created_at` | `INTEGER NOT NULL` | 创建时间 |
 | `updated_at` | `INTEGER NOT NULL` | 更新时间 |
 
-### `node_runtime`
+#### `node_runtime`
 
 节点持久化互斥与隔离；令牌永不重置。
 
@@ -295,7 +295,7 @@ SQL 定义同时给出类型、默认值与单字段约束；表级外键、组�
 | `isolation_reason` | `TEXT` | 隔离原因 |
 | `updated_at` | `INTEGER NOT NULL` | 更新时间 |
 
-### `manual_reviews`
+#### `manual_reviews`
 
 人工修复及失败/不确定执行的核查证据；LLM 降级等没有自动执行记录的事件也可记录。
 
@@ -312,7 +312,7 @@ SQL 定义同时给出类型、默认值与单字段约束；表级外键、组�
 | `repair_steps_json` | `TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(repair_steps_json) AND json_type(repair_steps_json) = 'array')` | 脱敏实际修复步骤；空数组表示没有修复动作，不能仅凭自愈触发蒸馏 |
 | `created_at` | `INTEGER NOT NULL` | 提交时间 |
 
-### `memories`
+#### `memories`
 
 待审草案与长期记忆共用一张状态表。
 
@@ -338,7 +338,7 @@ SQL 定义同时给出类型、默认值与单字段约束；表级外键、组�
 | `created_at` | `INTEGER NOT NULL` | 生成时间 |
 | `updated_at` | `INTEGER NOT NULL` | 更新时间 |
 
-### `session_memories`
+#### `session_memories`
 
 记录诊断实际检索命中的记忆及当时内容。
 
@@ -350,7 +350,7 @@ SQL 定义同时给出类型、默认值与单字段约束；表级外键、组�
 | `snapshot_json` | `TEXT NOT NULL CHECK(json_valid(snapshot_json) AND json_type(snapshot_json) = 'object')` | 命中时脱敏内容，避免后续编辑改变证据 |
 | `created_at` | `INTEGER NOT NULL` | 检索时间 |
 
-### `audit_logs`
+#### `audit_logs`
 
 只追加审计；拒绝应用 SQL 修改或删除既有记录。
 
@@ -366,7 +366,7 @@ SQL 定义同时给出类型、默认值与单字段约束；表级外键、组�
 | `detail_json` | `TEXT NOT NULL CHECK(json_valid(detail_json) AND json_type(detail_json) = 'object')` | 脱敏审计详情 |
 | `created_at` | `INTEGER NOT NULL` | 发生时间 |
 
-### `memory_references`
+#### `memory_references`
 
 草案与多条历史记忆的引用关系。
 
@@ -375,7 +375,7 @@ SQL 定义同时给出类型、默认值与单字段约束；表级外键、组�
 | `memory_id` | `TEXT NOT NULL REFERENCES memories(id)` | 所属记忆 ID |
 | `referenced_memory_id` | `TEXT NOT NULL REFERENCES memories(id)` | 引用历史记忆 ID；引用不代表替代 |
 
-## 3. 约束与事务边界
+### 3. 约束与事务边界
 
 数据库负责外键、枚举、JSON 顶层类型、非负值和唯一性；权限、合法状态迁移、不可变内容、跨表业务一致性由服务端事务保证。JSON 内部 Schema 仍须应用验证。本迁移不把业务状态机硬编码成触发器。
 
@@ -391,7 +391,7 @@ SQL 定义同时给出类型、默认值与单字段约束；表级外键、组�
 8. **审计与删除**：安全关键修改与审计同事务。保留账号/节点/事件历史，不物理清理有引用数据；未来如需保留期清理，应另行设计迁移和归档策略。审计只追加触发器不涵盖外部文件篡改。
 
 
-### v1.3 会话与交互事件约定
+#### v1.3 会话与交互事件约定
 
 交互式排障先创建 source=Interactive 事件，保留 initial_message，manifest_id/rule_key/latest_probe_id 可空，不伪造漂移快照；source=Drift 必须有真实基线、规则和探测引用，部分唯一索引只对漂移事件去重。所有会话必须关联事件。交互事件若暂无基线，验证依据和人工确认结果保存在同节点 Manual 快照的证据及人工核查记录中；需要结构化基线复检时先关联真实基线。
 
@@ -399,7 +399,7 @@ context_json 保存脱敏、有序的角色消息、tool_call_id、参数与工�
 
 API 新增协同：交互创建事件允许无基线；会话展示 WaitingApproval；驳回返回原 session_id；轨迹按轮返回 tool_calls 数组；记忆草案返回 referenced_memory_ids，确认提交 decision、可选 target_memory_id/目标版本，不能根据 is_modified 自动替代。
 
-## 4. 与前后端 API 成员的协同清单
+### 4. 与前后端 API 成员的协同清单
 
 接口文件目前为模板；以下是数据库侧提案，需 API 成员对齐，不代表已修改接口契约。
 
@@ -416,7 +416,7 @@ API 新增协同：交互创建事件允许无基线；会话展示 WaitingAppro
 
 上游模型已统一复检失败为 VerificationFailed/Escalated，并修正自愈和安全门分支。待 HLD 成员同步的残留项：§6.2 仍称所有变更失败都锁定，与最新 §3.2 冲突；本设计按已确认的 §3.2 处理。
 
-## 5. 验证与实施范围
+### 5. 验证与实施范围
 
 执行 `python -m unittest discover -s tests/database -v`，使用标准库 SQLite 验证初始化、带数据 Down/Up、事件去重与再次发生、计划/执行唯一性、结果复合外键、状态/JSON 约束、审计只追加和记忆确认幂等事务示例。测试验证 schema 与 SQL 事务模式，不代表服务层状态机已实现。
 
