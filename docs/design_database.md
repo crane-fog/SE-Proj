@@ -418,6 +418,6 @@ API 新增协同：交互创建事件允许无基线；会话展示 WaitingAppro
 
 ### 5. 验证与实施范围
 
-执行 `python -m unittest discover -s tests/database -v`，使用标准库 SQLite 验证初始化、带数据 Down/Up、事件去重与再次发生、计划/执行唯一性、结果复合外键、状态/JSON 约束、审计只追加和记忆确认幂等事务示例。测试验证 schema 与 SQL 事务模式，不代表服务层状态机已实现。
+历史验证使用标准库 SQLite 覆盖初始化、带数据 Down/Up、事件去重与再次发生、计划/执行唯一性、结果复合外键、状态/JSON 约束、审计只追加和记忆确认幂等事务示例。维护者已在提交 `ccb9acd` 中移除 `tests/database` 测试文件，当前交付不包含该测试套件；历史验证记录不代表当前提交的测试结果，也不代表服务层状态机已实现。
 
 迁移使用 Goose Up/Down 与 StatementBegin/StatementEnd 注解包装触发器，参见 [Goose 官方 SQL 注解说明](https://pressly.github.io/goose/documentation/annotations/)。当前环境无 Go/Goose，未运行真实 Go 驱动集成；后端接入时需用选定 SQLite 驱动执行一次 Goose Up/Down/Up，并验证每连接外键与 JSON 支持。
