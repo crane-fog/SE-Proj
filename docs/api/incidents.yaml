@@ -101,7 +101,10 @@ paths:
         - 故障与执行
       operationId: getIncidentTrace
       summary: 读取脱敏诊断轨迹
-      description: 所有登录角色可读。返回故障相关会话的已记录步骤，步骤序号在会话内递增。
+      description: |
+        所有登录角色可读。仅返回该事件关联会话的轨迹，依次按会话创建时间、session_id、step_no 升序排列。驳回后沿用原会话，step_no 继续递增。
+        每轮模型调用对应一个 DiagnosticStep，纯文本轮也保留。按 diagnostic_steps.tool_calls_json 的原始顺序映射 tool_calls，每次调用中的审查判定按命令顺序返回。
+        仅选取下列展示字段并脱敏，不直接返回内部 thought、原始工具参数、调用状态或未脱敏的命令和输出。
       parameters:
         - name: incident_id
           in: query
@@ -421,6 +424,7 @@ components:
             $ref: '#/components/schemas/IncidentSummary'
     DiagnosticStep:
       type: object
+      additionalProperties: false
       required:
         - session_id
         - step_no
@@ -433,25 +437,61 @@ components:
           minimum: 1
         summary:
           type: string
-        candidate_command:
+          description: 本轮可向用户展示的脱敏摘要。
+        tool_calls:
+          type: array
+          description: 本轮全部工具调用。无工具调用时可省略。
+          items:
+            $ref: '#/components/schemas/DiagnosticToolCall'
+        created_at:
+          $ref: ./common.yaml#/components/schemas/UtcMillis
+    DiagnosticToolCall:
+      type: object
+      additionalProperties: false
+      required: [tool_call_id, tool_name]
+      properties:
+        tool_call_id:
           type: string
+          minLength: 1
+          description: 模型返回的工具调用标识，用于关联同一次调用的反馈。
+        tool_name:
+          type: string
+          enum: [search_memory, exec_readonly_shell, propose_remediation_plan]
+        redacted_output:
+          type: string
+          description: 脱敏工具结果或拒绝反馈。计划挂起或批准后直接结束会话时无返回则省略，驳回后恢复时展示脱敏约束。
+        command_reviews:
+          type: array
+          description: 记忆检索无命令审查。只读 SSH 返回单条判定，计划提交逐条返回所有候选命令的静态判定，包括被拦截的命令。
+          items:
+            $ref: '#/components/schemas/CommandReview'
+    CommandReview:
+      type: object
+      additionalProperties: false
+      required: [command, review_layer, allowed]
+      properties:
+        command:
+          type: string
+          description: 脱敏后的候选命令。
         security_level:
           type: string
+          description: 仅有明确分级时返回。静态检查通过或语义审查异常未得出分级时省略。
           enum:
             - READ_ONLY
             - MUTATING
             - DESTRUCTIVE
         review_layer:
           type: string
+          description: 作出本次判定的审查层。
           enum:
             - Static
             - LLM
+        allowed:
+          type: boolean
+          description: 命令是否通过本次审查。语义审查异常时为 false。通过静态审查的修复计划仍须人工审批。
         rejection_reason:
           type: string
-        redacted_output:
-          type: string
-        created_at:
-          $ref: ./common.yaml#/components/schemas/UtcMillis
+          description: allowed 为 false 时提供脱敏后的拒绝原因。
     IncidentAction:
       type: object
       allOf:

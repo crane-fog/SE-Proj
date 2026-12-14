@@ -6,9 +6,11 @@ paths:
       operationId: sendTroubleshootingMessage
       summary: 提交问题或追问
       description: |
-        Operator、Admin 可提交集群状态查询或排障问题。对选定节点主动发起排障时，服务端为该节点创建新故障事件，将首条消息作为关联诊断会话的初始上下文。
-        从已有故障页提问时关联该事件。追问沿用原会话的上下文和发起人权限。节点与事件同时提供时须匹配。
-        服务端在权限内只读诊断，涉及状态变更时生成待审批计划。
+        Operator、Admin 可提问。首次提交不传 session_id，服务端在创建会话时确定节点与事件归属，后续不可更改。
+        未指定 node_id 和 incident_id 时，仅查询控制面已有的节点健康、近期漂移、故障摘要和 Active 记忆，回答附上可用的观测时间。不创建事件、不占节点锁、不执行 SSH、不提交修复计划。
+        仅指定 node_id 时，新建 Interactive 故障事件并以首条消息初始化排障会话。指定 incident_id 时沿用已有事件及所属节点，同时提供的 node_id 须匹配。
+        仅关联节点与事件的会话可经审查执行实时只读 SSH 排查，变更须提交计划审批。从集群查询转入排障时，须针对节点或已有事件另开会话。
+        追问传 session_id，沿用原上下文和发起人权限。若提供节点或事件标识，须与原会话一致。尝试改绑或在 WaitingApproval 期间追问均返回业务码 400。
       requestBody:
         required: true
         content:
@@ -38,7 +40,9 @@ paths:
         - 排障对话
       operationId: getTroubleshootingChat
       summary: 查看排障会话和已发布消息
-      description: Operator、Admin 可用。返回有权访问的会话状态、按对话顺序排列的脱敏消息，以及已生成的计划标识。处理中的会话也可查询。
+      description: |
+        Operator、Admin 可查询有权访问的会话及按对话顺序排列的脱敏消息。集群查询省略 node_id 和 incident_id。
+        WaitingApproval 期间仍可查询，plan_id 指向当前待审批版本。微调后更新 plan_id 并继续挂起，批准后会话结束，附约束驳回后原会话重新排队。
       parameters:
         - name: session_id
           in: query
@@ -66,10 +70,12 @@ components:
   schemas:
     ChatStatus:
       type: string
-      x-enum-varnames: [ChatQueued, ChatRunning, ChatCompleted, ChatCancelled, ChatFailed]
+      description: Queued 包括首次调度和驳回后的重规划排队。WaitingApproval 表示已提交待审批计划，暂停模型调用和普通追问。
+      x-enum-varnames: [ChatQueued, ChatRunning, ChatWaitingApproval, ChatCompleted, ChatCancelled, ChatFailed]
       enum:
         - Queued
         - Running
+        - WaitingApproval
         - Completed
         - Cancelled
         - Failed
