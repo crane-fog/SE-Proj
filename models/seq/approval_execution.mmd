@@ -9,6 +9,7 @@ sequenceDiagram
     participant Node as 受管 Linux 节点 (SSH)
     participant Redact as SecretRedactor
 
+    Note over Exec,Node: 本图以有基线的执行为例。无基线时仅预检 SSH，全部命令成功后跳过复检。<br/>执行 Completed，事件 Escalated 待人工结案。隔离核查无需基线快照，详见概要设计 §3.2.3 和修复计划状态图。
     Adm->>Exec: 打开待审批故障详情（查看告警、命中记忆、脱敏轨迹与计划版本）
     loop 审阅期间每次驳回或微调当前版本
         alt Operator / Admin 附约束驳回重规划 (UC-16)

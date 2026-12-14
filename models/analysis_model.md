@@ -1,8 +1,8 @@
 ## 需求分析模型规约
 
 **项目名称**：具备自适应长期记忆的声明式个人运维 Agent  
-**文档版本**：v1.3  
-**更新日期**：2026 年 12 月 11 日
+**文档版本**：v1.3.1  
+**更新日期**：2026 年 12 月 14 日
 
 ---
 
@@ -37,8 +37,8 @@
 | :------------------------ | :---------------------------------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `ReconciliationScheduler` | 幂等注册并调度 `Active` 基线内置只读探针（含周期/启动恢复），负责自动漂移去重与主动交互式排障事件创建（`openInteractiveIncident`）、恢复回调收敛及并发诊断名额管理。                             | `StateManifest`、`ManagedNode`、`DriftProbeResult`、`Incident`、`LLMConfigPolicy`、`MetricsAlertBridge`                                                                                            |
 | `Incident`                | 维护自动漂移故障或人工主动交互式排障事件的完整生命周期，支持自动漂移持续观测原态刷新与自动恢复收敛。                  | `ManagedNode`、`StateManifest`、`DriftProbeResult`、`ReconciliationScheduler`、`DiagnosisSession`、`RemediationPlan`、`MemoryDistiller`                                                            |
-| `DiagnosisSession`        | 编排自主 ReAct 只读诊断与交互式排障对话（均关联唯一 `Incident`，交互式排障将用户输入直接作为初始上下文）；在循环内按需调用 `search_memory` 经 `MemoryRecord` 检索多条 `Active` 记忆；`propose_remediation_plan` 通过静态审查后调用 `submitPlan` 提交版本化计划并挂起；支持批准后关闭会话（`completeWithApproval`）或驳回后恢复原会话（`resumeWithRejection`，保留原上下文、重置轮数并将驳回约束作为工具返回）。 | `Incident`、`UserAccount`、`ManagedNode`、`DiagnosticStep`、`RemediationPlan`、`MemoryRecord`、`CommandSecurityGate`、`SecretRedactor`、`LLMConfigPolicy`、`MetricsAlertBridge` |
-| `DiagnosticStep`          | 记录单次 LLM API 调用的思考文本（`thought`）、输出文本（`completion`）、一次或多次工具调用（`toolCalls`）、脱敏后的全部工具返回结果（`redactedObservation`，含命令拒绝与驳回反馈）及关联的 `0..*` 条安全审查判定，形成可审计证据链。                                                              | `DiagnosisSession`、`SecurityDecision`                                                                                                                                                             |
+| `DiagnosisSession`        | 创建时固定归属。自动诊断与故障页对话关联已有事件，指定节点主动排障新建 `Interactive` 事件并以用户问题初始化。集群查询无节点、无事件，仅读取控制面已有状态与 `Active` 记忆。仅关联节点和事件的会话可经审查执行只读 SSH 或提交计划。提交后挂起，批准后关闭，驳回后保留上下文并重新排队。 | `Incident`、`UserAccount`、`ManagedNode`、`DiagnosticStep`、`RemediationPlan`、`MemoryRecord`、`CommandSecurityGate`、`SecretRedactor`、`LLMConfigPolicy`、`MetricsAlertBridge` |
+| `DiagnosticStep`          | 每轮 LLM 调用记录一个步骤，保存诊断摘要、脱敏输出、按序排列的零到多次工具调用（`toolCalls`）、已有的脱敏观测（`redactedObservation`，含命令拒绝与驳回反馈）及逐命令安全审查判定。 | `DiagnosisSession`、`SecurityDecision` |
 | `RemediationPlan`         | 维护版本化根因、不可变有序动作与节点绑定、4 个顶层状态（`Pending` / `Approved` / `Rejected` / `Superseded`）、`Approved` 内部执行子阶段及版本替代链。                        | `Incident`、`DiagnosisSession`、`RemediationAction`、`RemediationExecutor`、`UserAccount`                                                                                                          |
 | `RemediationAction`       | 描述单条有序变更指令（按 `executionId` 与序号标识）、风险等级、安全判定及执行结果状态与脱敏回显。                                         | `RemediationPlan`、`SecurityDecision`                                                                                                                                                              |
 | `RemediationExecutor`     | 协调防过时审批、微调重审、驳回重规划（回传审批结果以唤醒或结束原 `DiagnosisSession`）与 Outbox 抢占单节点互斥锁执行，覆盖预检、`fencing token` 与步间前提校验、Fail-Fast、超时节点隔离核查与复检收敛。 | `RemediationPlan`、`DiagnosisSession`、`ManagedNode`、`CommandSecurityGate`、`SecretRedactor`、`AuditLog`、`MetricsAlertBridge`                                                                                        |
@@ -54,8 +54,8 @@
 
 ### 2. 状态图
 
-- **故障事件状态图**（[`state/incident.mmd`](./state/incident.mmd)）：刻画 `Incident` 在 `Open`、`Diagnosing`、`PendingApproval`、`Executing`、`Escalated` 与 `Resolved` 间的完整流转，覆盖逻辑键去重、LLM 故障降级、复检仍漂移统一置为 `Escalated` 并由 `Escalated --> Open` 统一触发重新诊断，以及各未关闭状态在周期探测恢复时直接收敛关闭为 `Resolved`（不触发蒸馏）。
-- **诊断会话状态图**（[`state/diagnosis_session.mmd`](./state/diagnosis_session.mmd)）：刻画 `DiagnosisSession` 在 `Running`、`WaitingApproval`、`Completed` 与 `Aborted` 间的生命周期，覆盖自动漂移与主动交互式排障双入口、单步 `DiagnosticStep` 记录与 `propose_remediation_plan` 全量静态审查（`evaluatePlanStaticSafety`）拦截修正、提交 `Pending` 计划后挂起并释放诊断名额、批准后结束会话（`completeWithApproval`）或附约束驳回后沿用上下文并重置单周期轮数恢复会话（`resumeWithRejection`），以及轮数超限（`abortOnLimit`）、LLM 故障、探测自愈与交互式纯问答结束路径。
+- **故障事件状态图**（[`state/incident.mmd`](./state/incident.mmd)）：覆盖漂移去重、诊断、审批、执行、重诊与结案。无基线执行成功后事件转为 `Escalated`，待人工结案。仅有基线的事件可通过周期自愈结案，不触发蒸馏。执行中或仍需异常核查的事件不得自动关闭。
+- **诊断会话状态图**（[`state/diagnosis_session.mmd`](./state/diagnosis_session.mmd)）：区分自动诊断、节点排障、已有故障对话与纯集群查询。以 `Running`、`WaitingApproval`、`Completed`、`Aborted` 描述会话生命周期，标明首次调度、驳回重规划的排队过程及取消和失败在 API 与数据库中的映射。
 - **修复计划状态图**（[`state/remediation_plan.mmd`](./state/remediation_plan.mmd)）：刻画 `RemediationPlan` 的 4 个顶层状态（`Pending`、`Approved`、`Rejected`、`Superseded`）与 `Approved` 内部 13 个执行子状态（从 `Queued`、`PreChecking`、`Running`、`Verifying` 到各终态及 `TimeoutUncertain` → `ManualReview` → `UncertainClosed`），覆盖防过时审批、Outbox 唯一 `executionId`、单节点互斥锁、`fencing token`、Fail-Fast 与超时节点隔离人工核查。
 - **长期记忆状态图**（[`state/memory_record.mmd`](./state/memory_record.mmd)）：刻画 `MemoryRecord` 在 `PendingReview`、`Active`、`Superseded`、`Archived` 与 `Discarded` 间的生命周期，明确仅 `Active` 参与 `search_memory()` 检索（检索内部同时匹配 `symptomKeywords` 与 `scopeTags`，不递增 `hit_count`）；`isModified=true` 仅作为低置信度替代建议供人工参考，支持独立新增共存、复用既有记忆递增 `hit_count`、人工显式指定替代目标或零副作用丢弃。
 
@@ -73,7 +73,7 @@
 
 - **`UC-05 / UC-06` 声明式 YAML 基线编写、试运行与激活**（[`act/manifest_lifecycle.mmd`](./act/manifest_lifecycle.mmd)）：覆盖草稿编写至首次激活流程，包含 YAML 安全解析与 Schema 校验、绑定版本与有效期的参数化只读试运行（区分采集失败与有效漂移差异），以及单事务幂等激活、幂等调度注册与后台周期/启动调度恢复。
 - **`UC-13 / UC-14` 双层命令安全审查关卡与密钥脱敏**（[`act/command_security_gate.mmd`](./act/command_security_gate.mmd)）：刻画内置预定义探针绕过、第一层静态确定性 `DESTRUCTIVE` 硬拦截与第二层独立审查智能体语义分级（异常 Fail-Closed）；明确 `READ_ONLY` 与 `MUTATING` 均按调用用途分流——诊断/对话查询中仅 `READ_ONLY` 执行 SSH 并脱敏、`MUTATING` 拦截提示提交计划，`Admin` 微调计划中合法的 `READ_ONLY` 与 `MUTATING` 均向 `UC-15` 返回审查结论供审批新版计划。
-- **`UC-15 / UC-16` 修复计划人机协同审批、预检、Fail-Fast 与复检收敛**（[`act/remediation_hitl.mmd`](./act/remediation_hitl.mmd)）：与修复计划状态图逐态对齐，覆盖驳回重规划、微调重审、审批写 Outbox、按 `executionId` 抢占单节点互斥锁与执行权保护、预检及步间前提/网关 `fencing token` 校验、Fail-Fast、超时节点隔离人工核查解锁，以及复检收敛后去重触发 `UC-17` 蒸馏。
+- **`UC-15 / UC-16` 修复计划人机协同审批、预检、Fail-Fast 与复检收敛**（[`act/remediation_hitl.mmd`](./act/remediation_hitl.mmd)）：以有基线的执行为例，覆盖驳回重规划、微调重审、审批写 Outbox、单节点互斥与执行权保护、预检及步间前提和 `fencing token` 校验、Fail-Fast、隔离核查，以及复检收敛后去重触发 `UC-17`。无基线路径见[修复计划状态图](./state/remediation_plan.mmd)。
 
 ---
 
