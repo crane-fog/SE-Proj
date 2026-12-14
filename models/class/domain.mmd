@@ -283,7 +283,7 @@ classDiagram
     %% ============================================================
     ReconciliationScheduler "1" --> "0..*" Incident : 去重与并发调度
     Incident "1" *-- "0..*" RemediationPlan : 版本化修复计划
-    DiagnosisSession "0..*" --> "1" Incident : 诊断关联事件
+    DiagnosisSession "0..*" --> "0..1" Incident : 创建时固定关联，集群查询无事件
     DiagnosisSession "1" *-- "0..*" DiagnosticStep : 记录推理轨迹
     DiagnosisSession "1" --> "0..*" RemediationPlan : 提交修复计划
     RemediationPlan "1" *-- "1..*" RemediationAction : 包含有序步骤

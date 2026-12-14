@@ -1,0 +1,117 @@
+openapi: 3.0.3
+# 在仓库根目录使用 OpenAPI Generator CLI 7.27.0 生成 Go 模型，输出到独立临时目录后在该目录执行 go build ./...
+# java -jar 7.27.0.jar generate -g go -i docs/api/openapi.yaml -o <out> --global-property models,modelDocs=false,modelTests=false,supportingFiles
+info:
+  title: 运维 Agent 前后端 API
+  version: 1.2.0
+  description: 控制台业务资源使用 /api/v1 前缀。Prometheus 单独抓取 /metrics。
+servers:
+  - url: /
+    description: Web 控制台同源服务
+security:
+  - SessionCookie: []
+paths:
+  /api/v1/session:
+    $ref: './auth.yaml#/paths/~1api~1v1~1session'
+  /api/v1/members:
+    $ref: './members.yaml#/paths/~1api~1v1~1members'
+  /api/v1/members/role:
+    $ref: './members.yaml#/paths/~1api~1v1~1members~1role'
+  /api/v1/members/disable:
+    $ref: './members.yaml#/paths/~1api~1v1~1members~1disable'
+  /api/v1/nodes:
+    $ref: './nodes.yaml#/paths/~1api~1v1~1nodes'
+  /api/v1/nodes/detail:
+    $ref: './nodes.yaml#/paths/~1api~1v1~1nodes~1detail'
+  /api/v1/nodes/test:
+    $ref: './nodes.yaml#/paths/~1api~1v1~1nodes~1test'
+  /api/v1/nodes/remove:
+    $ref: './nodes.yaml#/paths/~1api~1v1~1nodes~1remove'
+  /api/v1/manifests:
+    $ref: './manifests.yaml#/paths/~1api~1v1~1manifests'
+  /api/v1/manifests/detail:
+    $ref: './manifests.yaml#/paths/~1api~1v1~1manifests~1detail'
+  /api/v1/manifests/validate:
+    $ref: './manifests.yaml#/paths/~1api~1v1~1manifests~1validate'
+  /api/v1/manifests/save:
+    $ref: './manifests.yaml#/paths/~1api~1v1~1manifests~1save'
+  /api/v1/manifests/dry-run:
+    $ref: './manifests.yaml#/paths/~1api~1v1~1manifests~1dry-run'
+  /api/v1/manifests/dry-run/result:
+    $ref: './manifests.yaml#/paths/~1api~1v1~1manifests~1dry-run~1result'
+  /api/v1/manifests/activate:
+    $ref: './manifests.yaml#/paths/~1api~1v1~1manifests~1activate'
+  /api/v1/manifests/activation:
+    $ref: './manifests.yaml#/paths/~1api~1v1~1manifests~1activation'
+  /api/v1/overview:
+    $ref: './incidents.yaml#/paths/~1api~1v1~1overview'
+  /api/v1/incidents:
+    $ref: './incidents.yaml#/paths/~1api~1v1~1incidents'
+  /api/v1/incidents/detail:
+    $ref: './incidents.yaml#/paths/~1api~1v1~1incidents~1detail'
+  /api/v1/incidents/trace:
+    $ref: './incidents.yaml#/paths/~1api~1v1~1incidents~1trace'
+  /api/v1/incidents/rediagnose:
+    $ref: './incidents.yaml#/paths/~1api~1v1~1incidents~1rediagnose'
+  /api/v1/incidents/takeover:
+    $ref: './incidents.yaml#/paths/~1api~1v1~1incidents~1takeover'
+  /api/v1/incidents/resolve:
+    $ref: './incidents.yaml#/paths/~1api~1v1~1incidents~1resolve'
+  /api/v1/executions/detail:
+    $ref: './incidents.yaml#/paths/~1api~1v1~1executions~1detail'
+  /api/v1/executions/review:
+    $ref: './reviews.yaml#/paths/~1api~1v1~1executions~1review'
+  /api/v1/chat/messages:
+    $ref: './chat.yaml#/paths/~1api~1v1~1chat~1messages'
+  /api/v1/chat/detail:
+    $ref: './chat.yaml#/paths/~1api~1v1~1chat~1detail'
+  /api/v1/plans/detail:
+    $ref: './plans.yaml#/paths/~1api~1v1~1plans~1detail'
+  /api/v1/plans/approve:
+    $ref: './plans.yaml#/paths/~1api~1v1~1plans~1approve'
+  /api/v1/plans/reject:
+    $ref: './plans.yaml#/paths/~1api~1v1~1plans~1reject'
+  /api/v1/plans/revise:
+    $ref: './plans.yaml#/paths/~1api~1v1~1plans~1revise'
+  /api/v1/settings/model:
+    $ref: './settings.yaml#/paths/~1api~1v1~1settings~1model'
+  /api/v1/memories:
+    $ref: './memory.yaml#/paths/~1api~1v1~1memories'
+  /api/v1/memories/detail:
+    $ref: './memory.yaml#/paths/~1api~1v1~1memories~1detail'
+  /api/v1/memories/drafts:
+    $ref: './memory.yaml#/paths/~1api~1v1~1memories~1drafts'
+  /api/v1/memories/confirm:
+    $ref: './memory.yaml#/paths/~1api~1v1~1memories~1confirm'
+  /api/v1/memories/discard:
+    $ref: './memory.yaml#/paths/~1api~1v1~1memories~1discard'
+  /api/v1/memories/edit:
+    $ref: './memory.yaml#/paths/~1api~1v1~1memories~1edit'
+  /api/v1/memories/archive:
+    $ref: './memory.yaml#/paths/~1api~1v1~1memories~1archive'
+  /i:
+    $ref: './links.yaml#/paths/~1i'
+  /metrics:
+    $ref: './monitoring.yaml#/paths/~1metrics'
+components:
+  securitySchemes:
+    SessionCookie:
+      type: apiKey
+      in: cookie
+      name: session_id
+      description: 登录响应通过 Set-Cookie 设置 HttpOnly 会话 Cookie，浏览器自动随同源 API 请求发送。
+  schemas:
+    Uuid:
+      $ref: './common.yaml#/components/schemas/Uuid'
+    UtcMillis:
+      $ref: './common.yaml#/components/schemas/UtcMillis'
+    Version:
+      $ref: './common.yaml#/components/schemas/Version'
+    IncidentStatus:
+      $ref: './common.yaml#/components/schemas/IncidentStatus'
+    PlanStatus:
+      $ref: './common.yaml#/components/schemas/PlanStatus'
+    ExecutionPhase:
+      $ref: './common.yaml#/components/schemas/ExecutionPhase'
+    MemoryStatus:
+      $ref: './common.yaml#/components/schemas/MemoryStatus'

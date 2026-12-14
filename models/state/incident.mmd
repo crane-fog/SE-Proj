@@ -1,7 +1,7 @@
 stateDiagram-v2
     direction TB
 
-    [*] --> Open : 首次漂移、关闭后再漂移或人工主动发起排障<br/>[自动漂移同一逻辑键无未关闭事件 / 交互式由 ReconciliationScheduler.openInteractiveIncident 创建]<br/>/ 创建事件、记录初始观测或会话上下文并排队诊断
+    [*] --> Open : 首次漂移、关闭后再漂移或指定节点主动排障<br/>[同一漂移键无未关闭事件，或由 openInteractiveIncident 创建交互事件]<br/>/ 记录初始观测或用户问题并排队诊断
 
     Open --> Diagnosing : 获得单节点锁与全局诊断名额<br/>[已排队且 LLM 可用]<br/>/ 启动 DiagnosisSession 并组装初始上下文
     Open --> Escalated : 调度时 LLM 不可用或超时<br/>[已排队]<br/>/ 退出队列、记录降级日志、持续告警并转人工
@@ -14,25 +14,27 @@ stateDiagram-v2
     PendingApproval --> PendingApproval : Operator 或 Admin 附约束驳回<br/>/ 原计划置 Rejected，唤醒原 DiagnosisSession 携带约束重规划（重置轮数）并生成新版 Pending 计划
     PendingApproval --> Executing : Admin 批准修复计划<br/>[目标计划为有效 Pending 且版本未过时]<br/>/ 事务内将计划置 Approved、写审计日志并通知原 DiagnosisSession 结束
 
-    Executing --> Resolved : 执行前只读预检发现已自愈<br/>/ 中止下发并自动关闭（无修复动作，不蒸馏）
+    Executing --> Resolved : 有基线且执行前预检发现已自愈<br/>/ 中止下发并自动关闭（无修复动作，不蒸馏）
     Executing --> Resolved : 全部命令成功且基线复检通过<br/>/ 标记已解决并触发 UC-17 记忆蒸馏草案
-    Executing --> Escalated : 预检前提偏移、Fail-Fast 失败、SSH 执行超时或复检仍漂移<br/>/ 保留脱敏结果、快照或复检差异，置为 Escalated 等待人工核查或重新诊断<br/>（不自动回滚，超时严禁自动重试）
+    Executing --> Escalated : 无基线且全部命令退出码为 0<br/>/ 执行记为 Completed，跳过复检，等待人工结案，不蒸馏
+    Executing --> Escalated : 预检或步间校验中止、命令非零退出、复检仍漂移或无法确认<br/>/ 保留脱敏证据并释放本次执行持有的互斥锁，不隔离节点
+    Executing --> Escalated : 已下发命令结果未知<br/>/ 停止后续步骤，禁止重发，持久化节点隔离，转人工核查
 
-    Escalated --> Open : Operator 或 Admin 选择重新诊断<br/>[复检仍漂移或人工核查后决定重诊]<br/>/ 将当前事件重新入队等待诊断调度
-    Escalated --> Resolved : 人工核查并确认基线已恢复<br/>/ 记录核查结论及实际修复步骤<br/>[有已验证的修复记录] 触发 UC-17 记忆蒸馏草案
+    Escalated --> Open : Operator 或 Admin 选择重新诊断<br/>[节点未隔离且符合重诊条件]<br/>/ 将当前事件重新入队等待诊断调度
+    Escalated --> Escalated : 隔离核查通过，但无基线或快照仍显示漂移<br/>/ 解除隔离，执行置 UncertainClosed，不蒸馏
+    Escalated --> Resolved : Admin 隔离核查通过且同节点、同基线的最新成功快照确认恢复<br/>/ 解除隔离，执行置 UncertainClosed，记录核查结论
+    Escalated --> Resolved : 未隔离时由 Operator 或 Admin 人工结案<br/>[有基线凭有效快照或即时复检，无基线凭人工核查结论确认恢复]<br/>/ 记录实际修复步骤，保留原执行结果
 
-    Open --> Resolved : 周期探测恢复<br/>/ 撤销排队（如有），按自动恢复关闭（不蒸馏）
-    Diagnosing --> Resolved : 周期探测恢复<br/>/ 终止当前诊断并释放名额，按自动恢复关闭（不蒸馏）
-    PendingApproval --> Resolved : 周期探测恢复<br/>/ 作废待审计划（置 Superseded），按自动恢复关闭（不蒸馏）
-    Escalated --> Resolved : 周期探测恢复<br/>[无需执行异常核查且无人工修复动作]<br/>/ 按自动恢复关闭（不蒸馏）
+    Open --> Resolved : 周期探测确认基线恢复<br/>/ 撤销排队（如有），按自动恢复关闭（不蒸馏）
+    Diagnosing --> Resolved : 周期探测确认基线恢复<br/>/ 终止当前诊断并释放名额，按自动恢复关闭（不蒸馏）
+    PendingApproval --> Resolved : 周期探测确认基线恢复<br/>/ 作废待审计划（置 Superseded），按自动恢复关闭（不蒸馏）
+    Escalated --> Resolved : 周期探测确认基线恢复<br/>[无需执行异常核查且无人工修复动作]<br/>/ 按自动恢复关闭（不蒸馏）
 
     Resolved --> [*] : 事件归档（后续再漂移将新建独立 Open 事件）
 
     note right of Open
-        同一逻辑故障键 (node_id, manifest_id, rule_key)
-        最多存在一个未关闭事件。执行后复检仍漂移时，
-        事件统一先置为 Escalated，仅当人工选择重新诊断时
-        由 Escalated 重新入队回到 Open。
+        每个 (node_id, manifest_id, rule_key) 最多有一个未关闭的漂移事件。
+        故障页对话沿用已有事件，纯集群查询不创建事件。
     end note
 
     note right of PendingApproval
@@ -41,7 +43,8 @@ stateDiagram-v2
     end note
 
     note right of Resolved
-        Active 基线统一周期巡检。持续漂移只更新当前事件的
-        lastSeenAt、driftCount 和观测快照，事件保持原状态；
-        探测恢复直接收敛关闭为 Resolved，不触发记忆蒸馏。
+        仅有基线的事件适用周期自愈，执行中或仍需异常核查时不得自动关闭。
+        持续漂移只更新 lastSeenAt、driftCount 和观测快照。
+        人工结案或隔离核查须在本次转为 Resolved 且实际修复步骤非空、
+        已核实时才触发一次 UC-17。自愈不触发。
     end note

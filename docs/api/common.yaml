@@ -1,0 +1,68 @@
+components:
+  schemas:
+    SuccessCode:
+      type: integer
+      enum: [200]
+      x-enum-varnames: [Success]
+    BusinessError:
+      type: object
+      description: 业务错误使用 HTTP 200，客户端根据 code 区分错误类别。
+      required: [code, data]
+      properties:
+        code:
+          type: integer
+          enum: [400, 403, 404, 500]
+          description: 400 表示参数、校验或版本与状态冲突等业务错误，403 表示身份验证失败或权限不足，404 表示资源不存在，500 表示服务端错误。
+        data:
+          $ref: '#/components/schemas/ErrorData'
+    ErrorData:
+      type: object
+      required: [message]
+      properties:
+        message:
+          type: string
+          minLength: 1
+          description: 可直接展示的脱敏错误提示。
+        reason:
+          type: string
+          description: 需要前端区分处理时提供的原因标识，由前后端在实现时约定。
+    Uuid:
+      type: string
+      format: uuid
+      description: API 资源或幂等请求的 UUID 标识。
+    UtcMillis:
+      type: integer
+      format: int64
+      description: 自 1970-01-01T00:00:00Z 起的毫秒数。
+    Version:
+      type: integer
+      format: int64
+      minimum: 1
+      description: 资源版本。提交针对特定版本的操作时使用已读取的版本值。
+    IncidentStatus:
+      type: string
+      enum: [Open, Diagnosing, PendingApproval, Executing, Escalated, Resolved]
+    PlanStatus:
+      type: string
+      enum: [Pending, Approved, Rejected, Superseded]
+      x-enum-varnames: [PlanPending, PlanApproved, PlanRejected, PlanSuperseded]
+    ExecutionPhase:
+      type: string
+      description: 修复执行阶段或终态。接口分别返回计划状态与执行阶段。
+      enum:
+        - Queued
+        - PreChecking
+        - Running
+        - Verifying
+        - PreCheckAborted
+        - ExecutionAborted
+        - PartialFailed
+        - TimeoutUncertain
+        - ManualReview
+        - UncertainClosed
+        - Completed
+        - VerificationFailed
+        - VerificationUncertain
+    MemoryStatus:
+      type: string
+      enum: [PendingReview, Active, Superseded, Archived, Discarded]

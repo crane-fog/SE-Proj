@@ -1,0 +1,102 @@
+paths:
+  /api/v1/session:
+    post:
+      operationId: createSession
+      tags: [认证]
+      summary: 登录并建立会话
+      description: 登录成功后返回当前用户信息，浏览器保存会话 Cookie 并在后续同源 API 请求中自动携带。
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, password]
+              properties:
+                username:
+                  type: string
+                  minLength: 1
+                password:
+                  type: string
+                  minLength: 1
+                  writeOnly: true
+                  format: password
+      responses:
+        '200':
+          description: 登录成功返回当前用户，凭据无效返回业务码 403。
+          headers:
+            Set-Cookie:
+              description: 登录成功时设置 session_id，必须启用 HttpOnly，建议设置 SameSite=Lax。
+              schema:
+                type: string
+              example: 'session_id=opaque-session-value; Path=/api/v1; HttpOnly; SameSite=Lax'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionResult'
+    get:
+      operationId: getCurrentSession
+      tags: [认证]
+      summary: 读取当前用户身份和角色
+      security:
+        - SessionCookie: []
+      responses:
+        '200':
+          description: 会话有效时返回当前用户，会话缺失或失效时返回业务码 403。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionResult'
+    delete:
+      operationId: deleteCurrentSession
+      tags: [认证]
+      summary: 注销当前会话
+      description: 服务端使当前会话失效并通过 Set-Cookie 通知浏览器清除会话 Cookie。
+      security:
+        - SessionCookie: []
+      responses:
+        '200':
+          description: 注销成功返回空数据对象，会话缺失或失效时返回业务码 403。
+          headers:
+            Set-Cookie:
+              description: 注销成功时清除对应作用域的 session_id。
+              schema:
+                type: string
+              example: 'session_id=; Max-Age=0; Path=/api/v1; HttpOnly; SameSite=Lax'
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - type: object
+                    required: [code, data]
+                    properties:
+                      code:
+                        $ref: ./common.yaml#/components/schemas/SuccessCode
+                      data: { type: object, maxProperties: 0 }
+                  - $ref: './common.yaml#/components/schemas/BusinessError'
+components:
+  schemas:
+    SessionUser:
+      type: object
+      required: [user_id, username, role]
+      properties:
+        user_id:
+          $ref: './common.yaml#/components/schemas/Uuid'
+        username:
+          type: string
+        role:
+          type: string
+          enum: [Viewer, Operator, Admin]
+    SessionResult:
+      oneOf:
+        - $ref: '#/components/schemas/SessionSuccess'
+        - $ref: './common.yaml#/components/schemas/BusinessError'
+    SessionSuccess:
+      type: object
+      required: [code, data]
+      properties:
+        code:
+          $ref: './common.yaml#/components/schemas/SuccessCode'
+        data:
+          $ref: '#/components/schemas/SessionUser'

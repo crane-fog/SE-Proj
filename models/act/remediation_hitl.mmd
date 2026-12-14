@@ -1,6 +1,7 @@
 flowchart TD
     %% UC-15 / UC-16：审批、预检、Fail-Fast 与复检收敛
-    %% 对齐提交 88eb841 的 remediation_plan 状态图。
+    Scope["本图以有基线的执行为例。无基线时仅预检 SSH，全部命令成功后跳过复检。<br/>执行 Completed，事件 Escalated 待人工结案。隔离核查无需基线快照。<br/>详见概要设计 §3.2.3 和修复计划状态图。"]
+    style Scope fill:#FFFDE7,stroke:#827717,stroke-dasharray:5 4,color:#424242
     %% Queued 至 UncertainClosed 等为 Approved 内部执行状态；Resolved / Escalated 为故障事件状态。
     %% 前置条件：已生成通过适用 UC-13 安全检查的版本化 Pending 计划。
 

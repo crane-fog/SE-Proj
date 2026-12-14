@@ -1,0 +1,600 @@
+paths:
+  /api/v1/overview:
+    get:
+      tags:
+        - 故障与执行
+      operationId: getHealthOverview
+      summary: 读取健康首页
+      description: 所有登录角色可读。返回节点总数、健康数、因 SSH 主机指纹变化而中止操作的节点 ID、资源摘要及近期漂移。
+      responses:
+        '200':
+          description: 成功和预期业务错误均通过 code 区分。
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - type: object
+                    required:
+                      - code
+                      - data
+                    properties:
+                      code:
+                        $ref: ./common.yaml#/components/schemas/SuccessCode
+                      data:
+                        $ref: '#/components/schemas/Overview'
+                  - $ref: ./common.yaml#/components/schemas/BusinessError
+  /api/v1/incidents:
+    get:
+      tags:
+        - 故障与执行
+      operationId: listIncidents
+      summary: 查看故障事件列表
+      description: 所有登录角色可读。持续漂移更新同一故障，关闭后再次发生则返回新事件。
+      parameters:
+        - name: node_id
+          in: query
+          required: false
+          schema:
+            $ref: ./common.yaml#/components/schemas/Uuid
+        - name: status
+          in: query
+          required: false
+          schema:
+            $ref: ./common.yaml#/components/schemas/IncidentStatus
+      responses:
+        '200':
+          description: 成功和预期业务错误均通过 code 区分。
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - type: object
+                    required:
+                      - code
+                      - data
+                    properties:
+                      code:
+                        $ref: ./common.yaml#/components/schemas/SuccessCode
+                      data:
+                        type: object
+                        required:
+                          - items
+                        properties:
+                          items:
+                            type: array
+                            items:
+                              $ref: '#/components/schemas/IncidentSummary'
+                  - $ref: ./common.yaml#/components/schemas/BusinessError
+  /api/v1/incidents/detail:
+    get:
+      tags:
+        - 故障与执行
+      operationId: getIncident
+      summary: 查看故障详情
+      description: 所有登录角色可读。随诊断或修复推进返回脱敏根因、命中经验、当前计划和执行引用。
+      parameters:
+        - name: incident_id
+          in: query
+          required: true
+          schema:
+            $ref: ./common.yaml#/components/schemas/Uuid
+      responses:
+        '200':
+          description: 成功和预期业务错误均通过 code 区分。
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - type: object
+                    required:
+                      - code
+                      - data
+                    properties:
+                      code:
+                        $ref: ./common.yaml#/components/schemas/SuccessCode
+                      data:
+                        $ref: '#/components/schemas/IncidentDetail'
+                  - $ref: ./common.yaml#/components/schemas/BusinessError
+  /api/v1/incidents/trace:
+    get:
+      tags:
+        - 故障与执行
+      operationId: getIncidentTrace
+      summary: 读取脱敏诊断轨迹
+      description: |
+        所有登录角色可读。仅返回该事件关联会话的轨迹，依次按会话创建时间、session_id、step_no 升序排列。驳回后沿用原会话，step_no 继续递增。
+        每轮模型调用对应一个 DiagnosticStep，纯文本轮也保留。按 diagnostic_steps.tool_calls_json 的原始顺序映射 tool_calls，每次调用中的审查判定按命令顺序返回。
+        仅选取下列展示字段并脱敏，不直接返回内部 thought、原始工具参数、调用状态或未脱敏的命令和输出。
+      parameters:
+        - name: incident_id
+          in: query
+          required: true
+          schema:
+            $ref: ./common.yaml#/components/schemas/Uuid
+      responses:
+        '200':
+          description: 成功和预期业务错误均通过 code 区分。
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - type: object
+                    required:
+                      - code
+                      - data
+                    properties:
+                      code:
+                        $ref: ./common.yaml#/components/schemas/SuccessCode
+                      data:
+                        type: object
+                        required:
+                          - items
+                        properties:
+                          items:
+                            type: array
+                            items:
+                              $ref: '#/components/schemas/DiagnosticStep'
+                  - $ref: ./common.yaml#/components/schemas/BusinessError
+  /api/v1/incidents/rediagnose:
+    post:
+      tags:
+        - 故障与执行
+      operationId: rediagnoseIncident
+      summary: 显式重新诊断
+      description: Operator、Admin 可用。复检仍漂移或执行部分失败等符合重诊条件的 Escalated 事件可按所审版本重新排队并进入 Open。服务端校验事件状态和节点隔离情况。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/IncidentAction'
+      responses:
+        '200':
+          description: 成功和预期业务错误均通过 code 区分。
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - type: object
+                    required:
+                      - code
+                      - data
+                    properties:
+                      code:
+                        $ref: ./common.yaml#/components/schemas/SuccessCode
+                      data:
+                        $ref: '#/components/schemas/IncidentSummary'
+                  - $ref: ./common.yaml#/components/schemas/BusinessError
+  /api/v1/incidents/takeover:
+    post:
+      tags:
+        - 故障与执行
+      operationId: takeOverIncident
+      summary: 人工接手
+      description: Operator、Admin 可用。按所审版本接手允许人工接手的故障，记录接手人并撤销待调度诊断。已执行任务的节点隔离由独立的证据核查流程处理。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/IncidentAction'
+      responses:
+        '200':
+          description: 成功和预期业务错误均通过 code 区分。
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - type: object
+                    required:
+                      - code
+                      - data
+                    properties:
+                      code:
+                        $ref: ./common.yaml#/components/schemas/SuccessCode
+                      data:
+                        $ref: '#/components/schemas/IncidentSummary'
+                  - $ref: ./common.yaml#/components/schemas/BusinessError
+  /api/v1/incidents/resolve:
+    post:
+      tags: [故障与执行]
+      operationId: resolveIncident
+      summary: 人工结案
+      description: |
+        Operator、Admin 可用。已受理的 request_id 同参重试返回原结果，不重复蒸馏。相同标识对应不同参数时返回业务码 400。
+        首次受理仅限版本匹配、未隔离的 Escalated 事件。已关闭、执行中或仍需隔离核查的事件拒绝结案。隔离须由 Admin 经 POST /api/v1/executions/review 解除。
+        有基线时，以有效的同节点、同基线快照或即时只读复检确认已恢复。无基线的主动排障凭人工核查结论结案。
+        服务端记录结案人、时间与脱敏结论，将事件置为 Resolved。仅当 repair_steps 非空且实际修复步骤经核实时触发一次记忆蒸馏。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ResolveIncidentRequest'
+      responses:
+        '200':
+          description: 成功时返回已解决的事件状态与更新后的版本，未登录或权限不足时业务码为 403。
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - type: object
+                    required: [code, data]
+                    properties:
+                      code:
+                        $ref: ./common.yaml#/components/schemas/SuccessCode
+                      data:
+                        $ref: '#/components/schemas/ResolutionReceipt'
+                  - $ref: ./common.yaml#/components/schemas/BusinessError
+  /api/v1/executions/detail:
+    get:
+      tags:
+        - 故障与执行
+      operationId: getExecution
+      summary: 读取后台执行结果
+      description: |
+        所有登录角色可读。查询成功时 code 为 200，phase 表示执行结果，steps 保留各步脱敏证据。
+        有基线时，复检仍漂移则进入 VerificationFailed，事件转为 Escalated，须返回本次 verification 快照和至少一条有效漂移差异。复检采集失败为 VerificationUncertain。
+        无基线的主动排障可执行修复计划。预检仅检查 SSH 连通性，全部变更命令退出码为 0 时跳过基线复检，执行进入 Completed，事件转为 Escalated，等待人工确认后通过 POST /api/v1/incidents/resolve 结案，不直接触发记忆蒸馏。
+        已知非零退出码导致 PartialFailed，释放节点互斥锁，本次执行不引发隔离。事件转为 Escalated，可重新诊断或人工结案。
+        已下发命令结果未知时保留隔离，执行从 TimeoutUncertain 转入 ManualReview。node_isolated 反映节点当前状态，isolated_execution_id 指明造成隔离的执行，可能与本次查询的执行不同。
+      parameters:
+        - name: execution_id
+          in: query
+          required: true
+          schema:
+            $ref: ./common.yaml#/components/schemas/Uuid
+      responses:
+        '200':
+          description: 成功和预期业务错误均通过 code 区分。
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - type: object
+                    required:
+                      - code
+                      - data
+                    properties:
+                      code:
+                        $ref: ./common.yaml#/components/schemas/SuccessCode
+                      data:
+                        $ref: '#/components/schemas/Execution'
+                  - $ref: ./common.yaml#/components/schemas/BusinessError
+components:
+  schemas:
+    IncidentVersion:
+      type: object
+      required:
+        - incident_id
+        - version
+      properties:
+        incident_id:
+          $ref: ./common.yaml#/components/schemas/Uuid
+        version:
+          $ref: ./common.yaml#/components/schemas/Version
+    ProbeDifference:
+      type: object
+      required:
+        - rule_key
+        - expected
+      properties:
+        rule_key:
+          type: string
+        expected:
+          description: 对应规则的期望值。
+        actual:
+          description: 观测到漂移时返回实际值并省略 error。采集失败时省略此字段。
+        error:
+          type: string
+          description: 采集失败时返回的脱敏原因，此时省略 actual。
+    Observation:
+      type: object
+      required:
+        - probe_id
+        - observed_at
+        - differences
+      properties:
+        probe_id:
+          $ref: ./common.yaml#/components/schemas/Uuid
+        observed_at:
+          $ref: ./common.yaml#/components/schemas/UtcMillis
+        differences:
+          type: array
+          items:
+            $ref: '#/components/schemas/ProbeDifference'
+    IncidentSummary:
+      type: object
+      description: 漂移触发的事件须返回基线、规则、连续漂移次数和最近一次观测时间。主动排障可仅凭用户描述创建事件，尚无漂移时省略这些字段。
+      allOf:
+        - $ref: '#/components/schemas/IncidentVersion'
+      required:
+        - node_id
+        - status
+        - opened_at
+      properties:
+        node_id:
+          $ref: ./common.yaml#/components/schemas/Uuid
+        manifest_id:
+          $ref: ./common.yaml#/components/schemas/Uuid
+        rule_key:
+          type: string
+        status:
+          $ref: ./common.yaml#/components/schemas/IncidentStatus
+        opened_at:
+          $ref: ./common.yaml#/components/schemas/UtcMillis
+        last_seen_at:
+          allOf:
+            - $ref: ./common.yaml#/components/schemas/UtcMillis
+          description: 最近一次观测到漂移的时间。
+        drift_count:
+          type: integer
+          minimum: 1
+    IncidentDetail:
+      type: object
+      allOf:
+        - $ref: '#/components/schemas/IncidentSummary'
+      required:
+        - matched_memories
+      properties:
+        latest_observation:
+          allOf:
+            - $ref: '#/components/schemas/Observation'
+          description: 漂移事件返回最新探测快照。主动排障尚无快照时省略。
+        matched_memories:
+          type: array
+          items:
+            type: object
+            required:
+              - memory_id
+              - root_cause
+            properties:
+              memory_id:
+                $ref: ./common.yaml#/components/schemas/Uuid
+              root_cause:
+                type: string
+        root_cause:
+          type: string
+        current_plan:
+          type: object
+          required:
+            - plan_id
+            - version
+            - status
+          properties:
+            plan_id:
+              $ref: ./common.yaml#/components/schemas/Uuid
+            version:
+              $ref: ./common.yaml#/components/schemas/Version
+            status:
+              $ref: ./common.yaml#/components/schemas/PlanStatus
+        execution_id:
+          $ref: ./common.yaml#/components/schemas/Uuid
+        close_reason:
+          type: string
+        resolved_at:
+          $ref: ./common.yaml#/components/schemas/UtcMillis
+    Overview:
+      type: object
+      required:
+        - total_nodes
+        - healthy_nodes
+        - host_key_mismatch_node_ids
+        - resources
+        - incidents
+      properties:
+        total_nodes:
+          type: integer
+          minimum: 0
+        healthy_nodes:
+          type: integer
+          minimum: 0
+          description: 指纹不匹配的节点按离线处理，不计入健康数。
+        host_key_mismatch_node_ids:
+          type: array
+          uniqueItems: true
+          items:
+            $ref: ./common.yaml#/components/schemas/Uuid
+          description: 首页据此标出因 SSH 主机指纹变化而停用的在管节点，提示联系管理员核实。没有此类节点时返回空数组。
+        resources:
+          type: array
+          items:
+            type: object
+            required:
+              - node_id
+              - metric
+              - unit
+              - observed_at
+              - value
+            properties:
+              node_id:
+                $ref: ./common.yaml#/components/schemas/Uuid
+              metric:
+                type: string
+              unit:
+                type: string
+              value:
+                type: number
+              observed_at:
+                $ref: ./common.yaml#/components/schemas/UtcMillis
+          description: 最近有效的资源观测；尚无观测的项目不返回。
+        incidents:
+          type: array
+          items:
+            $ref: '#/components/schemas/IncidentSummary'
+    DiagnosticStep:
+      type: object
+      additionalProperties: false
+      required:
+        - session_id
+        - step_no
+        - created_at
+      properties:
+        session_id:
+          $ref: ./common.yaml#/components/schemas/Uuid
+        step_no:
+          type: integer
+          minimum: 1
+        summary:
+          type: string
+          description: 本轮可向用户展示的脱敏摘要。
+        tool_calls:
+          type: array
+          description: 本轮全部工具调用。无工具调用时可省略。
+          items:
+            $ref: '#/components/schemas/DiagnosticToolCall'
+        created_at:
+          $ref: ./common.yaml#/components/schemas/UtcMillis
+    DiagnosticToolCall:
+      type: object
+      additionalProperties: false
+      required: [tool_call_id, tool_name]
+      properties:
+        tool_call_id:
+          type: string
+          minLength: 1
+          description: 模型返回的工具调用标识，用于关联同一次调用的反馈。
+        tool_name:
+          type: string
+          enum: [search_memory, exec_readonly_shell, propose_remediation_plan]
+        redacted_output:
+          type: string
+          description: 脱敏工具结果或拒绝反馈。计划挂起或批准后直接结束会话时无返回则省略，驳回后恢复时展示脱敏约束。
+        command_reviews:
+          type: array
+          description: 记忆检索无命令审查。只读 SSH 返回单条判定，计划提交逐条返回所有候选命令的静态判定，包括被拦截的命令。
+          items:
+            $ref: '#/components/schemas/CommandReview'
+    CommandReview:
+      type: object
+      additionalProperties: false
+      required: [command, review_layer, allowed]
+      properties:
+        command:
+          type: string
+          description: 脱敏后的候选命令。
+        security_level:
+          type: string
+          description: 仅有明确分级时返回。静态检查通过或语义审查异常未得出分级时省略。
+          enum:
+            - READ_ONLY
+            - MUTATING
+            - DESTRUCTIVE
+        review_layer:
+          type: string
+          description: 作出本次判定的审查层。
+          enum:
+            - Static
+            - LLM
+        allowed:
+          type: boolean
+          description: 命令是否通过本次审查。语义审查异常时为 false。通过静态审查的修复计划仍须人工审批。
+        rejection_reason:
+          type: string
+          description: allowed 为 false 时提供脱敏后的拒绝原因。
+    IncidentAction:
+      type: object
+      allOf:
+        - $ref: '#/components/schemas/IncidentVersion'
+    ResolveIncidentRequest:
+      type: object
+      allOf:
+        - $ref: '#/components/schemas/IncidentVersion'
+      required: [request_id, evidence, repair_steps]
+      properties:
+        request_id:
+          $ref: ./common.yaml#/components/schemas/Uuid
+        evidence:
+          type: string
+          pattern: '\S'
+          description: 脱敏的人工核查结论及恢复依据。
+        repair_steps:
+          type: array
+          items: {type: string, minLength: 1}
+          description: 实际采取的脱敏修复步骤，无修复动作时传空数组。
+        probe_id:
+          allOf:
+            - $ref: ./common.yaml#/components/schemas/Uuid
+          description: 用于确认恢复的有效快照 ID。有基线但未提供快照时，服务端即时只读复检。
+    ResolutionReceipt:
+      type: object
+      allOf:
+        - $ref: '#/components/schemas/IncidentVersion'
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [Resolved]
+    ExecutionStep:
+      type: object
+      required:
+        - seq_no
+        - status
+      properties:
+        seq_no:
+          type: integer
+          minimum: 1
+        status:
+          type: string
+          enum:
+            - DispatchIntent
+            - Succeeded
+            - Failed
+            - Skipped
+            - Uncertain
+        exit_code:
+          type: integer
+        redacted_output:
+          type: string
+        finished_at:
+          $ref: ./common.yaml#/components/schemas/UtcMillis
+    Execution:
+      type: object
+      required:
+        - execution_id
+        - plan_id
+        - node_id
+        - incident_id
+        - incident_status
+        - phase
+        - node_isolated
+        - steps
+      properties:
+        execution_id:
+          $ref: ./common.yaml#/components/schemas/Uuid
+        plan_id:
+          $ref: ./common.yaml#/components/schemas/Uuid
+        node_id:
+          $ref: ./common.yaml#/components/schemas/Uuid
+        incident_id:
+          $ref: ./common.yaml#/components/schemas/Uuid
+        incident_status:
+          $ref: ./common.yaml#/components/schemas/IncidentStatus
+        phase:
+          $ref: ./common.yaml#/components/schemas/ExecutionPhase
+        node_isolated:
+          type: boolean
+          description: 目标节点当前是否处于隔离状态。
+        isolation_reason:
+          type: string
+        isolated_execution_id:
+          $ref: ./common.yaml#/components/schemas/Uuid
+        steps:
+          type: array
+          items:
+            $ref: '#/components/schemas/ExecutionStep'
+        abort_reason:
+          type: string
+        precheck:
+          $ref: '#/components/schemas/Observation'
+        verification:
+          allOf:
+            - $ref: '#/components/schemas/Observation'
+          description: 本次执行的复检快照。VerificationFailed 时必须返回，differences 至少包含一条有效漂移差异。无基线时省略。
+        current_seq_no:
+          type: integer
+          minimum: 1
+        created_at:
+          $ref: ./common.yaml#/components/schemas/UtcMillis
+        finished_at:
+          $ref: ./common.yaml#/components/schemas/UtcMillis

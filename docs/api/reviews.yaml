@@ -1,0 +1,145 @@
+paths:
+  /api/v1/executions/review:
+    get:
+      tags: [执行核查]
+      operationId: getExecutionReview
+      summary: Admin 查阅被隔离执行的核查依据
+      description: 返回本次执行的隔离状态和按提交时间排列的脱敏核查记录。有基线且快照可用时提供同节点、同基线的最新有效快照标识。
+      parameters:
+        - name: execution_id
+          in: query
+          required: true
+          schema:
+            $ref: './common.yaml#/components/schemas/Uuid'
+      responses:
+        '200':
+          description: 查询成功 code 为 200，未登录或权限不足为 403。
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - type: object
+                    required: [code, data]
+                    properties:
+                      code:
+                        $ref: ./common.yaml#/components/schemas/SuccessCode
+                      data:
+                        $ref: '#/components/schemas/ExecutionReviewHistory'
+                  - $ref: './common.yaml#/components/schemas/BusinessError'
+    post:
+      tags: [执行核查]
+      operationId: submitExecutionReview
+      summary: Admin 提交隔离执行的核查证据
+      description: |
+        仅 Admin 可提交。已受理的 request_id 同参重试返回原结果，同一标识对应不同参数时返回业务码 400。
+        SSH 超时、断连、执行权丢失或重启恢复时发现已下发命令结果未知，执行从 TimeoutUncertain 进入 ManualReview。仅在 ManualReview 阶段受理新证据，须匹配事件版本、归属及当前隔离的执行。
+        必须有充分证据确认远端命令已结束或未启动。有基线时还须具备同节点、同基线的最新成功快照，已恢复则事件转为 Resolved，否则保持 Escalated。
+        无基线时无需 probe_id，核实命令已结束或未启动即可解除隔离。事件保持 Escalated，待人工确认后通过 POST /api/v1/incidents/resolve 结案。
+        核查通过后记录核查与审计、解除隔离，执行转为 UncertainClosed，原队列保持终止。证据不足时仅保存脱敏记录，保留隔离与事件现状。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SubmitExecutionReview'
+      responses:
+        '200':
+          description: 返回本次核查受理结果或业务拒绝。未登录或权限不足时 code 为 403。
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - type: object
+                    required: [code, data]
+                    properties:
+                      code:
+                        $ref: ./common.yaml#/components/schemas/SuccessCode
+                      data:
+                        $ref: '#/components/schemas/ExecutionReviewReceipt'
+                  - $ref: './common.yaml#/components/schemas/BusinessError'
+components:
+  schemas:
+    ReviewTarget:
+      type: object
+      required: [execution_id, incident_id]
+      properties:
+        execution_id:
+          $ref: './common.yaml#/components/schemas/Uuid'
+        incident_id:
+          $ref: './common.yaml#/components/schemas/Uuid'
+    ReviewEvidence:
+      type: object
+      required: [remote_ended, evidence, repair_steps]
+      properties:
+        remote_ended:
+          type: boolean
+          description: 提交人是否有证据确认远端命令已结束或从未启动，服务端核对所附依据。
+        evidence:
+          type: string
+          pattern: '\S'
+          description: 脱敏核查依据，包括判断远端命令状态的原因和观察结果。
+        probe_id:
+          allOf:
+            - $ref: './common.yaml#/components/schemas/Uuid'
+          description: 服务端已记录的现场探测快照。缺少有效快照时仍可提交现有证据。
+        repair_steps:
+          type: array
+          items: {type: string, minLength: 1}
+          description: 实际采取的脱敏修复步骤。无修复动作时传空数组。
+    SubmitExecutionReview:
+      type: object
+      allOf:
+        - $ref: '#/components/schemas/ReviewTarget'
+        - $ref: '#/components/schemas/ReviewEvidence'
+      required: [request_id, incident_version]
+      properties:
+        request_id:
+          $ref: './common.yaml#/components/schemas/Uuid'
+        incident_version:
+          $ref: './common.yaml#/components/schemas/Version'
+    ExecutionReviewReceipt:
+      type: object
+      allOf:
+        - $ref: '#/components/schemas/ReviewTarget'
+      required: [review_id, isolated, phase, incident_status, incident_version]
+      properties:
+        review_id:
+          $ref: './common.yaml#/components/schemas/Uuid'
+        isolated:
+          type: boolean
+          description: 本次核查受理后，此执行是否仍使节点处于隔离状态。
+        phase:
+          $ref: './common.yaml#/components/schemas/ExecutionPhase'
+        incident_status:
+          $ref: './common.yaml#/components/schemas/IncidentStatus'
+        incident_version:
+          $ref: './common.yaml#/components/schemas/Version'
+    ReviewRecord:
+      type: object
+      allOf:
+        - $ref: '#/components/schemas/ReviewEvidence'
+      required: [review_id, reviewer_id, created_at]
+      properties:
+        review_id:
+          $ref: './common.yaml#/components/schemas/Uuid'
+        reviewer_id:
+          $ref: './common.yaml#/components/schemas/Uuid'
+        created_at:
+          $ref: './common.yaml#/components/schemas/UtcMillis'
+    ExecutionReviewHistory:
+      type: object
+      allOf:
+        - $ref: '#/components/schemas/ReviewTarget'
+      required: [isolated, incident_version, items]
+      properties:
+        isolated: {type: boolean}
+        incident_version:
+          $ref: './common.yaml#/components/schemas/Version'
+        latest_probe_id:
+          allOf:
+            - $ref: './common.yaml#/components/schemas/Uuid'
+          description: 存在最新有效同节点及同基线快照时提供。
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/ReviewRecord'
