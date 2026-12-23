@@ -3,7 +3,7 @@ openapi: 3.0.3
 # java -jar 7.27.0.jar generate -g go -i docs/api/openapi.yaml -o <out> --global-property models,modelDocs=false,modelTests=false,supportingFiles
 info:
   title: 运维 Agent 前后端 API
-  version: 1.2.0
+  version: 1.3.0
   description: 控制台业务资源使用 /api/v1 前缀。Prometheus 单独抓取 /metrics。
 servers:
   - url: /
@@ -43,6 +43,20 @@ paths:
     $ref: './manifests.yaml#/paths/~1api~1v1~1manifests~1activate'
   /api/v1/manifests/activation:
     $ref: './manifests.yaml#/paths/~1api~1v1~1manifests~1activation'
+  /api/v1/manifests/pause:
+    $ref: './manifests.yaml#/paths/~1api~1v1~1manifests~1pause'
+  /api/v1/manifests/resume:
+    $ref: './manifests.yaml#/paths/~1api~1v1~1manifests~1resume'
+  /api/v1/manifests/delete:
+    $ref: './manifests.yaml#/paths/~1api~1v1~1manifests~1delete'
+  /api/v1/manifests/probes:
+    $ref: './manifests.yaml#/paths/~1api~1v1~1manifests~1probes'
+  /api/v1/manifests/probes/detail:
+    $ref: './manifests.yaml#/paths/~1api~1v1~1manifests~1probes~1detail'
+  /api/v1/manifests/versions:
+    $ref: './manifests.yaml#/paths/~1api~1v1~1manifests~1versions'
+  /api/v1/manifests/versions/detail:
+    $ref: './manifests.yaml#/paths/~1api~1v1~1manifests~1versions~1detail'
   /api/v1/overview:
     $ref: './incidents.yaml#/paths/~1api~1v1~1overview'
   /api/v1/incidents:

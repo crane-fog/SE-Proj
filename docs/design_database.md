@@ -1,6 +1,6 @@
 ## 数据库设计
 
-本设计依据 [SRS v1.3](./srs.md)、[概要设计](./high_level_design.md) 和[架构决策 ADR-01、03、04](./adr.md)。
+本设计依据 [SRS v1.3](./srs.md)、[概要设计](./high_level_design.md) 和架构决策 [ADR-01](./adr/adr-01-single-binary-sqlite.md)、[ADR-03](./adr/adr-03-node-mutex-serialization.md)、[ADR-04](./adr/adr-04-sqlite-keyword-memory.md)。
 
 ### 1. 整体结构与约定
 
