@@ -6,8 +6,9 @@ paths:
       tags: [监控]
       summary: 供 Prometheus 抓取控制面指标
       description: |
-        无需 Web 会话，返回节点健康状态、探测耗时、累计漂移次数、待审批事件数和模型调用耗时等指标。
+        无需 Web 会话，返回节点健康状态、探测耗时、累计漂移次数、未关闭故障、待审批事件数和模型调用耗时等指标。
         `node_ssh_host_key_mismatch` 是按 `node_id` 标记的 Gauge。1 表示在管节点因指纹变化被阻断，0 表示未因指纹变化被阻断。
+        `open_incident` 是未关闭故障的 Gauge，值为 1，故障关闭后不再输出。标签包含 `incident_id`、`node_id`、`rule_key` 和 `status`，供 Prometheus 区分同节点多条故障，并由告警规则模板按 `incident_id` 生成 `/i?incident_id=<incident_id>` 跳转链接。
       responses:
         '200':
           description: OpenMetrics 文本
@@ -28,4 +29,6 @@ paths:
                 llm_request_duration_seconds 0.84
                 # TYPE node_ssh_host_key_mismatch gauge
                 node_ssh_host_key_mismatch{node_id="dc68a7c6-4691-4861-8cb6-cd2e75be2b94"} 1
+                # TYPE open_incident gauge
+                open_incident{incident_id="123e4567-e89b-12d3-a456-426614174000",node_id="dc68a7c6-4691-4861-8cb6-cd2e75be2b94",rule_key="service:nginx",status="PendingApproval"} 1
                 # EOF
