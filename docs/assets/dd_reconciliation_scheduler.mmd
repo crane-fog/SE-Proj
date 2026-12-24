@@ -1,0 +1,24 @@
+%%{init: {"theme":"base","themeVariables":{"fontFamily":"Microsoft YaHei, Noto Sans CJK SC, sans-serif","fontSize":"16px","lineColor":"#50677e","edgeLabelBackground":"#ffffff","clusterBkg":"#f5f8fc","clusterBorder":"#b4c7da","primaryTextColor":"#17324d"},"flowchart":{"curve":"linear","nodeSpacing":32,"rankSpacing":43,"diagramPadding":18,"htmlLabels":true,"wrappingWidth":260}}}%%
+flowchart TB
+    Start("周期到期 · 读取基线修订号"):::core
+    Probe["一次 SSH 批量采集<br/>记录版本、修订号与开始时间"]:::step
+    Validate{"复核探测结果"}:::check
+    Stale["仅保留历史报告<br/>不更新事件"]:::step
+    Apply["按节点、基线、规则键<br/>逐条比对期望与观测"]:::step
+    Failure["记录失败原因<br/>节点失联时指数退避"]:::stop
+    Open["新建事件<br/>同事务登记诊断任务"]:::ok
+    Refresh["更新快照和漂移次数<br/>不重复发起诊断"]:::step
+    Resolve["关闭事件，取消诊断<br/>作废待审计划，不蒸馏"]:::ok
+    Start --> Probe --> Validate
+    Validate -->|修订失效或结果过时| Stale
+    Validate -->|当前修订且采集成功| Apply
+    Validate -->|本次采集失败或超时| Failure
+    Apply -->|首次漂移或复发| Open
+    Apply -->|持续漂移| Refresh
+    Apply -->|已有事件且允许自愈| Resolve
+
+    classDef core fill:#153B61,stroke:#153B61,color:#ffffff,stroke-width:1.5px
+    classDef step fill:#EDF4FD,stroke:#5585BA,color:#163D65,stroke-width:1.3px
+    classDef ok fill:#E4F6F1,stroke:#308574,color:#125748,stroke-width:1.3px
+    classDef check fill:#FFF5DF,stroke:#B88629,color:#734908,stroke-width:1.3px
+    classDef stop fill:#FDEDEB,stroke:#BA584D,color:#84332F,stroke-width:1.3px

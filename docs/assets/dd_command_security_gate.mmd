@@ -1,0 +1,25 @@
+%%{init: {"theme":"base","themeVariables":{"fontFamily":"Microsoft YaHei, Noto Sans CJK SC, sans-serif","fontSize":"16px","lineColor":"#50677e","edgeLabelBackground":"#ffffff","clusterBkg":"#f5f8fc","clusterBorder":"#b4c7da","primaryTextColor":"#17324d"},"flowchart":{"curve":"linear","nodeSpacing":32,"rankSpacing":43,"diagramPadding":18,"htmlLabels":true,"wrappingWidth":260}}}%%
+flowchart TB
+    Input("候选命令 · 由服务端标明用途"):::core
+    Static["第一层　静态审查<br/>敏感内容检测与 Shell 语法树分析"]:::step
+    Block["拒绝并脱敏留证<br/>提案继续检查剩余动作"]:::stop
+    Batch["计划提案<br/>按原序汇总静态判定"]:::step
+    Semantic["第二层　独立模型审查<br/>仅提交候选命令，校验分级结果"]:::step
+    Stop["拒绝并脱敏留证<br/>返回具体原因"]:::stop
+    Draft["生成待审批计划<br/>等待管理员决定"]:::ok
+    Read["诊断或对话<br/>仅只读命令可交给 SSH"]:::ok
+    Revise["管理员微调<br/>只读或变更均须重新审批"]:::ok
+
+    Input --> Static
+    Static -->|提案动作通过| Batch
+    Static -->|静态拒绝| Block
+    Static -->|动态查询或参数微调| Semantic
+    Batch -->|全部通过| Draft
+    Semantic -->|危险、异常或用途不符| Stop
+    Semantic -->|只读查询通过| Read
+    Semantic -->|改动通过重审| Revise
+
+    classDef core fill:#153B61,stroke:#153B61,color:#ffffff,stroke-width:1.5px
+    classDef step fill:#EDF4FD,stroke:#5585BA,color:#163D65,stroke-width:1.3px
+    classDef ok fill:#E4F6F1,stroke:#308574,color:#125748,stroke-width:1.3px
+    classDef stop fill:#FDEDEB,stroke:#BA584D,color:#84332F,stroke-width:1.3px

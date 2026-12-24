@@ -1,0 +1,26 @@
+%%{init: {"theme":"base","themeVariables":{"fontFamily":"Microsoft YaHei, Noto Sans CJK SC, sans-serif","fontSize":"16px","lineColor":"#50677e","edgeLabelBackground":"#ffffff","clusterBkg":"#f5f8fc","clusterBorder":"#b4c7da","primaryTextColor":"#17324d"},"flowchart":{"curve":"basis","nodeSpacing":36,"rankSpacing":72,"subGraphTitleMargin":{"top":8,"bottom":12},"diagramPadding":18,"htmlLabels":true,"wrappingWidth":260}}}%%
+flowchart TB
+    Browser["用户终端<br/>浏览器 · Vue 3"]:::step
+    subgraph Host["控制面主机 · 单实例"]
+        App("Go 可执行文件<br/>Gin 与内嵌前端资源<br/>调度、诊断、执行与记忆任务"):::core
+        Store[("本地 SQLite<br/>业务数据、任务和审计")]:::step
+        Key["主密钥<br/>独立于数据库保存"]:::check
+        App -->|本地文件读写| Store
+        App -->|启动时读取| Key
+    end
+    Linux["受管 Linux 节点<br/>sshd · 无需常驻代理"]:::ok
+    Model["模型服务<br/>诊断模型与独立审查模型"]:::ok
+    Prom["外部监控<br/>Prometheus"]:::step
+    Alert["外部告警路由<br/>Alertmanager"]:::step
+    Channel["通知渠道<br/>邮件或 Webhook"]:::step
+    App -->|SSH| Linux
+    Browser -->|同源 HTTP · 页面与 REST| App
+    App -->|HTTPS| Model
+    Prom -->|GET /metrics| App
+    Prom -->|告警规则触发| Alert
+    Alert -->|推送| Channel
+
+    classDef core fill:#153B61,stroke:#153B61,color:#ffffff,stroke-width:1.5px
+    classDef step fill:#EDF4FD,stroke:#5585BA,color:#163D65,stroke-width:1.3px
+    classDef ok fill:#E4F6F1,stroke:#308574,color:#125748,stroke-width:1.3px
+    classDef check fill:#FFF5DF,stroke:#B88629,color:#734908,stroke-width:1.3px
