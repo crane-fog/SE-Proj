@@ -1,0 +1,26 @@
+%%{init: {"theme":"base","themeVariables":{"fontFamily":"Microsoft YaHei, Noto Sans CJK SC, sans-serif","fontSize":"16px","lineColor":"#50677e","edgeLabelBackground":"#ffffff","clusterBkg":"#f5f8fc","clusterBorder":"#b4c7da","primaryTextColor":"#17324d"},"flowchart":{"curve":"linear","nodeSpacing":32,"rankSpacing":43,"diagramPadding":18,"htmlLabels":true,"wrappingWidth":260}}}%%
+flowchart TB
+    Close("已验证修复 · 事件结案"):::core
+    Queue["结案事务登记蒸馏任务<br/>按执行或人工核查记录去重"]:::step
+    LLM["读取脱敏轨迹和已验证步骤<br/>调用模型，校验草案字段与引用"]:::step
+    Pending["待审草案 · PendingReview<br/>保存来源和引用，不参加检索"]:::check
+    Review{"人工决策"}:::check
+    Create["独立新增<br/>草案生效，保留旧记录"]:::ok
+    Reuse["复用已有记忆<br/>目标计数加一，草案废弃"]:::ok
+    Replace["替代旧版<br/>草案生效，旧版指向新版"]:::ok
+    Discard["直接丢弃<br/>仅废弃草案"]:::step
+    Failed["任务失败<br/>保留事件结案状态"]:::stop
+    Close --> Queue --> LLM
+    LLM -->|有效| Pending
+    LLM -->|重试耗尽| Failed
+    Pending --> Review
+    Review -->|Create| Create
+    Review -->|Reuse| Reuse
+    Review -->|Replace| Replace
+    Review -->|Discard| Discard
+
+    classDef core fill:#153B61,stroke:#153B61,color:#ffffff,stroke-width:1.5px
+    classDef step fill:#EDF4FD,stroke:#5585BA,color:#163D65,stroke-width:1.3px
+    classDef ok fill:#E4F6F1,stroke:#308574,color:#125748,stroke-width:1.3px
+    classDef check fill:#FFF5DF,stroke:#B88629,color:#734908,stroke-width:1.3px
+    classDef stop fill:#FDEDEB,stroke:#BA584D,color:#84332F,stroke-width:1.3px

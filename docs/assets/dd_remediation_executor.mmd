@@ -1,0 +1,25 @@
+%%{init: {"theme":"base","themeVariables":{"fontFamily":"Microsoft YaHei, Noto Sans CJK SC, sans-serif","fontSize":"16px","actorBkg":"#153B61","actorBorder":"#153B61","actorTextColor":"#ffffff","actorLineColor":"#a2b6ca","signalColor":"#365976","signalTextColor":"#17324d","labelBoxBkgColor":"#E9F1FC","labelBoxBorderColor":"#90adc7","labelTextColor":"#153B61","loopTextColor":"#153B61","noteBkgColor":"#FFF5DF","noteBorderColor":"#c09b55","noteTextColor":"#674511"},"sequence":{"mirrorActors":false,"messageMargin":26,"diagramMarginX":18,"diagramMarginY":16,"actorMargin":68,"width":152,"height":46,"boxMargin":10}}}%%
+sequenceDiagram
+    participant A as 审批服务
+    participant D as SQLite
+    participant E as 执行器
+    participant N as Linux 节点
+    A->>D: 校验版本并批准
+    Note over A,D: 同一事务写入执行记录、任务和审计
+    D-->>A: 受理回执与执行 ID
+    E->>D: 领取任务，取得节点租约和递增令牌
+    E->>N: 只读预检
+    N-->>E: 确认仍需修复
+    rect rgb(238, 245, 253)
+        Note over D,N: 以第 i 步为例，只有上一条成功才进入本步
+        E->>D: 校验令牌和前提，写入 DispatchIntent
+        D-->>E: 事务已提交
+        E->>N: 事务外下发已批准的命令
+    end
+    alt 明确返回退出码
+        N-->>E: 退出码与输出
+        E->>D: 记录脱敏结果，非零则停止并跳过余步
+    else 已下发但结果未知
+        E->>D: 标记结果不明，持久化隔离并转人工核查
+        Note over D,N: 禁止重发，租约到期也不解除隔离
+    end

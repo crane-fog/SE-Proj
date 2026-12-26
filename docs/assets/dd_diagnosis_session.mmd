@@ -1,0 +1,31 @@
+%%{init: {"theme":"base","themeVariables":{"fontFamily":"Microsoft YaHei, Noto Sans CJK SC, sans-serif","fontSize":"16px","actorBkg":"#153B61","actorBorder":"#153B61","actorTextColor":"#ffffff","actorLineColor":"#a2b6ca","signalColor":"#365976","signalTextColor":"#17324d","labelBoxBkgColor":"#E9F1FC","labelBoxBorderColor":"#90adc7","labelTextColor":"#153B61","loopTextColor":"#153B61","noteBkgColor":"#FFF5DF","noteBorderColor":"#c09b55","noteTextColor":"#674511"},"sequence":{"mirrorActors":false,"messageMargin":26,"diagramMarginX":18,"diagramMarginY":16,"actorMargin":68,"width":152,"height":46,"boxMargin":10}}}%%
+sequenceDiagram
+    participant Q as 调度器
+    participant S as 诊断会话
+    participant L as 诊断模型
+    participant T as 记忆与安全审查
+    participant D as SQLite
+    Q->>S: 分配名额和节点租约
+    S->>D: 复核事件归属，进入 Running
+    loop 会话运行中且未超出轮数与时限
+        S->>L: 脱敏上下文及可用工具
+        L-->>S: 文本或一组工具调用
+        opt 本轮请求检索或只读观测
+            S->>T: 按序检索记忆或审查命令
+            T-->>S: 有效记忆或命令判定
+            Note over S,T: 仅获准的只读命令可执行，结果脱敏
+        end
+        alt 提案所有动作通过静态审查
+            S->>D: 同事务保存本轮轨迹、待审计划和挂起调用
+            S-->>Q: 释放名额与节点租约，等待审批
+        else 尚需继续且仍有预算
+            S->>D: 记录一步轨迹，追加各工具反馈
+        else 轮数耗尽或诊断服务异常
+            S->>D: 保存失败原因，事件转人工
+            S-->>Q: 释放名额与节点租约
+        end
+    end
+    opt 审阅人附约束驳回
+        Q->>D: 领取原会话的重规划任务
+        Q->>S: 按挂起调用 ID 恢复上下文
+    end
