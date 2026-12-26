@@ -5,7 +5,7 @@ paths:
       tags:
       - 基线
       summary: 列出基线
-      description: 基线管理页供 Admin 读取，可按节点筛选。
+      description: 基线管理页供所有登录角色读取，可按节点筛选。
       parameters:
       - name: node_id
         in: query
@@ -42,7 +42,7 @@ paths:
       tags:
       - 基线
       summary: 读取当前基线及 YAML
-      description: 供 Admin 读取当前版本的完整内容与调度状态。
+      description: 所有登录角色可读，返回当前版本的完整内容与调度状态。
       parameters:
       - name: manifest_id
         in: query
@@ -72,7 +72,7 @@ paths:
       tags:
       - 基线
       summary: 校验基线 YAML
-      description: Admin 可在保存前验证语法与 Schema。返回的字段路径与行号可供编辑器定位错误。
+      description: Operator、Admin 可在保存前验证语法与 Schema。返回的字段路径与行号可供编辑器定位错误。
       requestBody:
         required: true
         content:
@@ -102,7 +102,7 @@ paths:
       tags:
       - 基线
       summary: 新建或保存草稿
-      description: 新建草稿，或为 Draft / Suspended 追加版本并转为 Draft。存在未结事件时拒绝修改。原试运行报告不可激活新版本。
+      description: Operator、Admin 可用。新建草稿，或为 Draft / Suspended 追加版本并转为 Draft。存在未结事件时拒绝修改。原试运行报告不可激活新版本。
       requestBody:
         required: true
         content:
@@ -132,7 +132,7 @@ paths:
       tags:
       - 基线
       summary: 立即试运行指定草稿版本
-      description: Admin 针对已保存的草稿版本发起即时只读探测。对尚有编辑内容的表单，“试运行”先保存草稿获得版本，再发起探测。成功采集到漂移也能返回有效报告；采集失败或超时的报告不能激活。
+      description: Operator、Admin 针对已保存的草稿版本发起即时只读探测。对尚有编辑内容的表单，“试运行”先保存草稿获得版本，再发起探测。成功采集到漂移也能返回有效报告；采集失败或超时的报告不能激活。
       requestBody:
         required: true
         content:
@@ -162,7 +162,7 @@ paths:
       tags:
       - 基线
       summary: 读取试运行报告
-      description: Admin 查看该次探测绑定的节点、基线版本、观测差异和报告有效期。
+      description: 所有登录角色可读，查看该次探测绑定的节点、基线版本、观测差异和报告有效期。
       parameters:
       - name: probe_id
         in: query
@@ -193,7 +193,7 @@ paths:
       - 基线
       summary: 用有效试运行报告激活基线
       description: |
-        必须提交 revision 校验所读修订号。先按 request_id 查询受理记录。已受理的同参重试直接返回原结果，不再校验草稿状态或报告有效期。同一标识对应不同参数时返回业务码 400。
+        Operator、Admin 可用。必须提交 revision 校验所读修订号。先按 request_id 查询受理记录。已受理的同参重试直接返回原结果，不再校验草稿状态或报告有效期。同一标识对应不同参数时返回业务码 400。
         首次受理时校验当前草稿版本，确认试运行报告属于同一节点和基线版本、采集完整成功且未过期。激活与调度任务一并登记，调度状态为 Ready 后才显示已激活。
       requestBody:
         required: true
@@ -224,7 +224,7 @@ paths:
       tags:
       - 基线
       summary: 按原请求标识查询激活及调度状态
-      description: 供 Admin 在提交结果未知时按 request_id 查询，或查看调度从 Pending 到 Ready 的进展。当前激活返回最新状态。已被新草稿或删除取代的激活返回原版本和 Stopped。
+      description: 所有登录角色可读，用于在提交结果未知时按 request_id 查询，或查看调度从 Pending 到 Ready 的进展。当前激活返回最新状态。已被新草稿或删除取代的激活返回原版本和 Stopped。
       parameters:
       - name: request_id
         in: query
@@ -253,7 +253,7 @@ paths:
       operationId: pauseManifest
       tags: [基线]
       summary: 暂停周期巡检
-      description: 仅限 Active。有关联执行或隔离核查时拒绝。保留事件和历史。
+      description: Operator、Admin 可用。仅限 Active。有关联执行或隔离核查时拒绝。保留事件和历史。
       requestBody:
         required: true
         content:
@@ -262,7 +262,7 @@ paths:
               $ref: '#/components/schemas/ManifestActionRequest'
       responses:
         '200':
-          description: 操作结果或业务拒绝。当前控制面需要 Admin 会话。
+          description: 操作结果或业务拒绝。未登录及越权访问返回业务码 403。
           content:
             application/json:
               schema:
@@ -280,7 +280,7 @@ paths:
       operationId: resumeManifest
       tags: [基线]
       summary: 恢复周期巡检
-      description: 仅限未修改的 Suspended。校验节点并重新登记调度，详情中查询调度进度。
+      description: Operator、Admin 可用。仅限未修改的 Suspended。校验节点并重新登记调度，详情中查询调度进度。
       requestBody:
         required: true
         content:
@@ -289,7 +289,7 @@ paths:
               $ref: '#/components/schemas/ManifestActionRequest'
       responses:
         '200':
-          description: 操作结果或业务拒绝。当前控制面需要 Admin 会话。
+          description: 操作结果或业务拒绝。未登录及越权访问返回业务码 403。
           content:
             application/json:
               schema:
@@ -307,7 +307,7 @@ paths:
       operationId: deleteManifest
       tags: [基线]
       summary: 软删除基线
-      description: 仅限无未结事件的 Draft 或 Suspended。保留历史记录。
+      description: Operator、Admin 可用。仅限无未结事件的 Draft 或 Suspended。保留历史记录。
       requestBody:
         required: true
         content:
@@ -316,7 +316,7 @@ paths:
               $ref: '#/components/schemas/ManifestActionRequest'
       responses:
         '200':
-          description: 操作结果或业务拒绝。当前控制面需要 Admin 会话。
+          description: 操作结果或业务拒绝。未登录及越权访问返回业务码 403。
           content:
             application/json:
               schema:
@@ -334,7 +334,7 @@ paths:
       operationId: listManifestProbes
       tags: [基线]
       summary: 分页查询探测历史
-      description: 按开始时间、标识降序。筛选条件变化时须重置游标。
+      description: 所有登录角色可读。按开始时间、标识降序。筛选条件变化时须重置游标。
       parameters:
       - name: manifest_id
         in: query
@@ -366,7 +366,7 @@ paths:
         schema: {type: integer, minimum: 1, maximum: 100, default: 20}
       responses:
         '200':
-          description: 操作结果或业务拒绝。当前控制面需要 Admin 会话。
+          description: 操作结果或业务拒绝。未登录及越权访问返回业务码 403。
           content:
             application/json:
               schema:
@@ -384,7 +384,7 @@ paths:
       operationId: getManifestProbe
       tags: [基线]
       summary: 读取单次探测证据
-      description: 按探测标识查询绑定基线的各类报告，含脱敏的逐规则观测。
+      description: 所有登录角色可读。按探测标识查询绑定基线的各类报告，含脱敏的逐规则观测。
       parameters:
       - name: probe_id
         in: query
@@ -392,7 +392,7 @@ paths:
         schema: {$ref: './common.yaml#/components/schemas/Uuid'}
       responses:
         '200':
-          description: 操作结果或业务拒绝。当前控制面需要 Admin 会话。
+          description: 操作结果或业务拒绝。未登录及越权访问返回业务码 403。
           content:
             application/json:
               schema:
@@ -410,7 +410,7 @@ paths:
       operationId: listManifestVersions
       tags: [基线]
       summary: 分页查询内容版本
-      description: 按版本号降序，返回每次保存时的名称、时间和巡检间隔。
+      description: 所有登录角色可读。按版本号降序，返回每次保存时的名称、时间和巡检间隔。
       parameters:
       - name: manifest_id
         in: query
@@ -426,7 +426,7 @@ paths:
         schema: {type: integer, minimum: 1, maximum: 100, default: 20}
       responses:
         '200':
-          description: 操作结果或业务拒绝。当前控制面需要 Admin 会话。
+          description: 操作结果或业务拒绝。未登录及越权访问返回业务码 403。
           content:
             application/json:
               schema:
@@ -444,7 +444,7 @@ paths:
       operationId: getManifestVersion
       tags: [基线]
       summary: 获取指定版本内容
-      description: 返回不可变 YAML、运维意图和探测间隔。
+      description: 所有登录角色可读。返回不可变 YAML、运维意图和探测间隔。
       parameters:
       - name: manifest_id
         in: query
@@ -456,7 +456,7 @@ paths:
         schema: {$ref: './common.yaml#/components/schemas/Version'}
       responses:
         '200':
-          description: 操作结果或业务拒绝。当前控制面需要 Admin 会话。
+          description: 操作结果或业务拒绝。未登录及越权访问返回业务码 403。
           content:
             application/json:
               schema:
