@@ -121,7 +121,7 @@
   - `recon`：故障事件、诊断会话与步骤证据链、版本化修复计划/动作及 Outbox 执行状态。
   - `memory`：待审阅记忆草案与长期记忆条目。
 
-具体数据库设计见 [design_database.md](./design_database.md) 与 [00001_init.sql](../src/database/migrations/00001_init.sql)。
+具体数据库设计见 [design_database.md](./design_database.md) 与 [00001_init.sql](../src/backend/database/migrations/00001_init.sql)。
 
 ### 6. 非功能与质量保障设计
 
