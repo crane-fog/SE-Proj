@@ -17,7 +17,7 @@ SQLite 为唯一数据库，Goose 负责迁移，GORM 负责访问。21 张表�
 
 ### 2. 表与字段
 
-字段定义列出类型、默认值与单字段约束。表级约束及索引详见[初始化迁移](../src/database/migrations/00001_init.sql)。
+字段定义列出类型、默认值与单字段约束。表级约束及索引详见[初始化迁移](../src/backend/database/migrations/00001_init.sql)。
 
 #### `users`
 

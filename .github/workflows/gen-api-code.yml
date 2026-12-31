@@ -1,0 +1,46 @@
+name: Generate Code from OpenAPI Spec
+
+on:
+    push:
+        branches-ignore: [main]
+        paths:
+            - docs/api/**
+    workflow_dispatch:
+
+permissions:
+    contents: write
+
+jobs:
+    generate-code:
+        runs-on: ubuntu-latest
+        steps:
+            - name: Checkout repository
+              uses: actions/checkout@v7
+
+            - name: Setup Node.js
+              uses: actions/setup-node@v7
+              with:
+                  node-version: 24
+
+            - name: Install OpenAPI Generator
+              run: npm install @openapitools/openapi-generator-cli -g
+
+            - name: Generate API client code
+              run: openapi-generator-cli generate -i ./docs/api/openapi.yaml -g typescript-fetch -o ./api-frontend -p 'withoutRuntimeChecks=true,modelPropertyNaming=original' --global-property "models,modelDocs=false,modelTests=false,supportingFiles"
+
+            - name: Generate API server code
+              run: openapi-generator-cli generate -i ./docs/api/openapi.yaml -g go -o ./api-backend --global-property "models,modelDocs=false,modelTests=false,supportingFiles"
+
+            - name: Move code
+              run: mv -f ./api-frontend/models/index.ts ./src/frontend/src/api/models/ && rsync -av --delete --include='model_*.go' --include='utils.go' --exclude='*' ./api-backend/ ./src/backend/internal/openapi/
+
+            - name: Clean up
+              run: rm -rf ./api-frontend && rm -rf ./api-backend
+
+            - name: Commit and push changes
+              run: |
+                  git config --global user.name "github-actions[bot]"
+                  git config --global user.email "github-actions[bot]@users.noreply.github.com"
+                  git add ./src/frontend/src/api/models ./src/backend/internal/openapi
+                  git commit -m "chore: update API client and server code" || echo "No changes to commit"
+                  git push
