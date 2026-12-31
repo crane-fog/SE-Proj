@@ -1,0 +1,8 @@
+# 前端依赖
+/src/frontend/node_modules/
+# 前端构建
+/src/frontend/dist/
+# 前端提供给后端的静态资源
+/src/backend/internal/api/static/
+# 编译产物
+/bin/
