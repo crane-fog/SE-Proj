@@ -1,0 +1,73 @@
+name: Code Check & Build
+
+on:
+    push:
+        branches: [main]
+        paths:
+            - src/backend/**
+            - src/frontend/**
+    pull_request:
+        branches: [main]
+        paths:
+            - src/backend/**
+            - src/frontend/**
+    workflow_dispatch:
+
+jobs:
+    build:
+        runs-on: ubuntu-latest
+        steps:
+            - name: Checkout
+              uses: actions/checkout@v7
+
+            - name: Install pnpm and node
+              uses: pnpm/setup@v1
+              with:
+                  version: 12
+                  runtime: node@24
+                  cache: true
+                  cache-dependency-path: src/frontend/pnpm-lock.yaml
+
+            - name: Install frontend dependencies
+              run: pnpm install --frozen-lockfile
+              working-directory: src/frontend
+
+            - name: Setup Go
+              uses: actions/setup-go@v7
+              with:
+                  go-version-file: "src/backend/go.mod"
+                  cache-dependency-path: "src/backend/go.sum"
+
+            - name: Run frontend build
+              run: pnpm build --outDir ../backend/internal/api/static --emptyOutDir
+              working-directory: src/frontend
+
+            - name: Run backend unit tests
+              run: go test ./...
+              working-directory: src/backend
+
+            - name: Run backend build win
+              run: GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags '-s -w' -o bin/simple-ops.exe ./main.go
+              working-directory: src/backend
+
+            - name: Run backend build linux
+              run: GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags '-s -w' -o bin/simple-ops ./main.go
+              working-directory: src/backend
+
+            - name: upload build artifacts win
+              # 仅在推送到 main 时提交产物
+              if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
+              uses: actions/upload-artifact@v7
+              with:
+                  name: simple-ops-win-x64
+                  path: src/backend/bin/simple-ops.exe
+                  retention-days: 7
+
+            - name: upload build artifacts linux
+              # 仅在推送到 main 时提交产物
+              if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
+              uses: actions/upload-artifact@v7
+              with:
+                  name: simple-ops-linux-x64
+                  path: src/backend/bin/simple-ops
+                  retention-days: 7
