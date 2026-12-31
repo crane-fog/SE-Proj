@@ -1,0 +1,24 @@
+rules:
+  - type: systemd
+    key: web
+    unit: simple-ops-demo.service
+    expected_state: active
+  - type: docker
+    key: cache
+    container: simple-ops-cache
+    expected_status: running
+    require_healthy: true
+  - type: port
+    key: ssh
+    host: 127.0.0.1
+    port: 22
+    protocol: tcp
+  - type: cert
+    key: local
+    target: /etc/simple-ops-demo/server.crt
+    min_days_remaining: 7
+  - type: resource
+    key: root
+    disk_mount: /
+    max_disk_percent: 90
+    max_mem_percent: 95
